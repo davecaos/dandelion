@@ -22,4 +22,5 @@ tauri = { version = "=2.9.5", features = [] }
 serde = { version = "1", features = ["derive"] }
 rusqlite = { version = "0.37.0", features = ["bundled"] }
 anyhow = "1"
+librqbit = "8.1.1"
 

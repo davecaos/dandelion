@@ -1,6 +1,9 @@
 mod db;
+mod torrents;
 
 use tauri::Manager;
+
+use torrents::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -8,9 +11,14 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
-            app.manage(db::Db::open(&data_dir.join("torrents.db"))?);
+            let state = tauri::async_runtime::block_on(AppState::new(
+                &data_dir.join("torrents.db"),
+                app.path().download_dir()?,
+            ))?;
+            app.manage(state);
             Ok(())
         })
+        .invoke_handler(tauri::generate_handler![torrents::add_torrent])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
