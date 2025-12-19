@@ -1,13 +1,89 @@
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::sync::Arc;
 
 use anyhow::{bail, ensure, Context};
-use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
+use librqbit::dht::Id20;
+use librqbit::{
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, SessionOptions, TorrentStats,
+    TorrentStatsState,
+};
+use serde::Serialize;
 use tauri::State;
 
 use crate::db::{Db, StoredTorrent};
 
 const MAX_TORRENT_FILE_BYTES: u64 = 10 * 1024 * 1024;
+// librqbit reports speeds in MiB/s.
+const BYTES_PER_MEBIBYTE: f64 = 1024.0 * 1024.0;
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum TorrentState {
+    Checking,
+    Downloading,
+    Seeding,
+    Paused,
+    Error,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentView {
+    info_hash: String,
+    name: String,
+    state: TorrentState,
+    total_bytes: u64,
+    progress_bytes: u64,
+    download_speed: u64,
+    upload_speed: u64,
+    peers: usize,
+    eta: Option<String>,
+    error: Option<String>,
+}
+
+impl TorrentView {
+    fn new(stored: StoredTorrent, stats: Result<TorrentStats, String>) -> Self {
+        let (state, progress_bytes, error, live) = match stats {
+            Ok(stats) => (
+                torrent_state(&stats),
+                stats.progress_bytes,
+                stats.error,
+                stats.live,
+            ),
+            Err(reason) => (TorrentState::Error, 0, Some(reason), None),
+        };
+        let live = live.as_ref();
+        Self {
+            info_hash: stored.info_hash,
+            name: stored.name,
+            state,
+            total_bytes: stored.total_bytes,
+            progress_bytes,
+            download_speed: live.map_or(0, |live| bytes_per_second(live.download_speed.mbps)),
+            upload_speed: live.map_or(0, |live| bytes_per_second(live.upload_speed.mbps)),
+            peers: live.map_or(0, |live| live.snapshot.peer_stats.live),
+            eta: live
+                .and_then(|live| live.time_remaining.as_ref())
+                .map(ToString::to_string),
+            error,
+        }
+    }
+}
+
+fn torrent_state(stats: &TorrentStats) -> TorrentState {
+    match stats.state {
+        TorrentStatsState::Initializing => TorrentState::Checking,
+        TorrentStatsState::Paused => TorrentState::Paused,
+        TorrentStatsState::Live if stats.finished => TorrentState::Seeding,
+        TorrentStatsState::Live => TorrentState::Downloading,
+        TorrentStatsState::Error => TorrentState::Error,
+    }
+}
+
+fn bytes_per_second(mebibytes_per_second: f64) -> u64 {
+    (mebibytes_per_second * BYTES_PER_MEBIBYTE) as u64
+}
 
 pub struct AppState {
     session: Arc<Session>,
@@ -73,6 +149,21 @@ impl AppState {
         }
         Ok(())
     }
+
+    fn list(&self) -> anyhow::Result<Vec<TorrentView>> {
+        let mut views = Vec::new();
+        for stored in self.db.list()? {
+            let info_hash = Id20::from_str(&stored.info_hash)
+                .with_context(|| format!("invalid info hash {}", stored.info_hash))?;
+            let stats = self
+                .session
+                .get(info_hash.into())
+                .map(|handle| handle.stats())
+                .ok_or_else(|| "this torrent is not loaded".to_owned());
+            views.push(TorrentView::new(stored, stats));
+        }
+        Ok(views)
+    }
 }
 
 fn to_message(error: anyhow::Error) -> String {
@@ -82,4 +173,85 @@ fn to_message(error: anyhow::Error) -> String {
 #[tauri::command]
 pub async fn add_torrent(path: String, state: State<'_, AppState>) -> Result<(), String> {
     state.add(&path).await.map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn list_torrents(state: State<'_, AppState>) -> Result<Vec<TorrentView>, String> {
+    state.list().map_err(to_message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stored() -> StoredTorrent {
+        StoredTorrent {
+            info_hash: "aaaa".to_owned(),
+            name: "debian.iso".to_owned(),
+            total_bytes: 4096,
+            paused: false,
+        }
+    }
+
+    fn stats(state: TorrentStatsState, finished: bool) -> TorrentStats {
+        TorrentStats {
+            state,
+            file_progress: Vec::new(),
+            error: None,
+            progress_bytes: 1024,
+            uploaded_bytes: 0,
+            total_bytes: 4096,
+            finished,
+            live: None,
+        }
+    }
+
+    #[test]
+    fn maps_session_states_to_the_states_shown_in_the_list() {
+        let cases = [
+            (
+                TorrentStatsState::Initializing,
+                false,
+                TorrentState::Checking,
+            ),
+            (TorrentStatsState::Live, false, TorrentState::Downloading),
+            (TorrentStatsState::Live, true, TorrentState::Seeding),
+            (TorrentStatsState::Paused, false, TorrentState::Paused),
+            (TorrentStatsState::Paused, true, TorrentState::Paused),
+            (TorrentStatsState::Error, false, TorrentState::Error),
+        ];
+        for (state, finished, expected) in cases {
+            assert_eq!(torrent_state(&stats(state, finished)), expected);
+        }
+    }
+
+    #[test]
+    fn shows_a_torrent_that_is_not_in_the_session_as_an_error() {
+        let view = TorrentView::new(stored(), Err("could not be loaded".to_owned()));
+
+        assert_eq!(view.state, TorrentState::Error);
+        assert_eq!(view.error.as_deref(), Some("could not be loaded"));
+        assert_eq!(view.progress_bytes, 0);
+    }
+
+    #[test]
+    fn serializes_with_the_field_names_the_frontend_reads() {
+        let view = TorrentView::new(stored(), Ok(stats(TorrentStatsState::Live, false)));
+
+        assert_eq!(
+            serde_json::to_value(view).unwrap(),
+            serde_json::json!({
+                "infoHash": "aaaa",
+                "name": "debian.iso",
+                "state": "downloading",
+                "totalBytes": 4096,
+                "progressBytes": 1024,
+                "downloadSpeed": 0,
+                "uploadSpeed": 0,
+                "peers": 0,
+                "eta": null,
+                "error": null,
+            })
+        );
+    }
 }

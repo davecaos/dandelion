@@ -18,7 +18,10 @@ pub fn run() {
             app.manage(state);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![torrents::add_torrent])
+        .invoke_handler(tauri::generate_handler![
+            torrents::add_torrent,
+            torrents::list_torrents
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
