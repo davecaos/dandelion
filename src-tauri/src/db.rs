@@ -72,6 +72,16 @@ impl Db {
         Ok(torrents)
     }
 
+    pub fn torrent_file(&self, info_hash: &str) -> anyhow::Result<Vec<u8>> {
+        self.conn()
+            .query_row(
+                "SELECT torrent_file FROM torrents WHERE info_hash = ?1",
+                [info_hash],
+                |row| row.get(0),
+            )
+            .with_context(|| format!("reading the torrent file of {info_hash}"))
+    }
+
     fn conn(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().expect("database mutex poisoned")
     }
@@ -110,6 +120,16 @@ mod tests {
 
         assert!(db.insert(&torrent("aaaa"), b"file").is_err());
         assert_eq!(db.list().unwrap(), [torrent("aaaa")]);
+    }
+
+    #[test]
+    fn returns_the_torrent_file_that_was_stored() {
+        let db = memory_db();
+        db.insert(&torrent("aaaa"), b"first file").unwrap();
+        db.insert(&torrent("bbbb"), b"second file").unwrap();
+
+        assert_eq!(db.torrent_file("bbbb").unwrap(), b"second file");
+        assert!(db.torrent_file("cccc").is_err());
     }
 
     #[test]

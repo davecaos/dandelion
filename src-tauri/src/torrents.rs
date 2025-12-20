@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -88,6 +89,7 @@ fn bytes_per_second(mebibytes_per_second: f64) -> u64 {
 pub struct AppState {
     session: Arc<Session>,
     db: Db,
+    restore_errors: HashMap<String, String>,
 }
 
 impl AppState {
@@ -104,7 +106,18 @@ impl AppState {
         )
         .await
         .context("starting the torrent session")?;
-        Ok(Self { session, db })
+
+        let mut restore_errors = HashMap::new();
+        for stored in db.list()? {
+            if let Err(error) = restore(&session, &db, &stored).await {
+                restore_errors.insert(stored.info_hash, to_message(error));
+            }
+        }
+        Ok(Self {
+            session,
+            db,
+            restore_errors,
+        })
     }
 
     async fn add(&self, path: &str) -> anyhow::Result<()> {
@@ -155,15 +168,31 @@ impl AppState {
         for stored in self.db.list()? {
             let info_hash = Id20::from_str(&stored.info_hash)
                 .with_context(|| format!("invalid info hash {}", stored.info_hash))?;
-            let stats = self
-                .session
-                .get(info_hash.into())
-                .map(|handle| handle.stats())
-                .ok_or_else(|| "this torrent is not loaded".to_owned());
+            let stats = match self.session.get(info_hash.into()) {
+                Some(handle) => Ok(handle.stats()),
+                None => Err(self
+                    .restore_errors
+                    .get(&stored.info_hash)
+                    .cloned()
+                    .unwrap_or_else(|| "this torrent is not loaded".to_owned())),
+            };
             views.push(TorrentView::new(stored, stats));
         }
         Ok(views)
     }
+}
+
+async fn restore(session: &Arc<Session>, db: &Db, stored: &StoredTorrent) -> anyhow::Result<()> {
+    let torrent_file = db.torrent_file(&stored.info_hash)?;
+    let options = AddTorrentOptions {
+        overwrite: true,
+        paused: stored.paused,
+        ..Default::default()
+    };
+    session
+        .add_torrent(AddTorrent::from_bytes(torrent_file), Some(options))
+        .await?;
+    Ok(())
 }
 
 fn to_message(error: anyhow::Error) -> String {
