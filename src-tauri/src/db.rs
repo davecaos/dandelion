@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use anyhow::Context;
+use anyhow::{ensure, Context};
 use rusqlite::{params, Connection};
 
 #[derive(Debug, PartialEq)]
@@ -82,6 +82,18 @@ impl Db {
             .with_context(|| format!("reading the torrent file of {info_hash}"))
     }
 
+    pub fn set_paused(&self, info_hash: &str, paused: bool) -> anyhow::Result<()> {
+        let updated = self
+            .conn()
+            .execute(
+                "UPDATE torrents SET paused = ?1 WHERE info_hash = ?2",
+                params![paused, info_hash],
+            )
+            .with_context(|| format!("updating torrent {info_hash}"))?;
+        ensure!(updated == 1, "torrent {info_hash} is not in the database");
+        Ok(())
+    }
+
     fn conn(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().expect("database mutex poisoned")
     }
@@ -130,6 +142,32 @@ mod tests {
 
         assert_eq!(db.torrent_file("bbbb").unwrap(), b"second file");
         assert!(db.torrent_file("cccc").is_err());
+    }
+
+    #[test]
+    fn stores_whether_a_torrent_is_paused() {
+        let db = memory_db();
+        db.insert(&torrent("aaaa"), b"first file").unwrap();
+        db.insert(&torrent("bbbb"), b"second file").unwrap();
+
+        db.set_paused("bbbb", true).unwrap();
+        let paused = StoredTorrent {
+            paused: true,
+            ..torrent("bbbb")
+        };
+        assert_eq!(db.list().unwrap(), [torrent("aaaa"), paused]);
+
+        db.set_paused("bbbb", false).unwrap();
+        assert_eq!(db.list().unwrap(), [torrent("aaaa"), torrent("bbbb")]);
+    }
+
+    #[test]
+    fn fails_to_pause_a_torrent_that_is_not_stored() {
+        let db = memory_db();
+        db.insert(&torrent("aaaa"), b"file").unwrap();
+
+        assert!(db.set_paused("bbbb", true).is_err());
+        assert_eq!(db.list().unwrap(), [torrent("aaaa")]);
     }
 
     #[test]

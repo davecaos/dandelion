@@ -9,7 +9,13 @@ const STATE_LABELS: Record<TorrentState, string> = {
   error: "Error",
 };
 
-function TorrentRow({ torrent }: { torrent: Torrent }) {
+interface Props {
+  torrent: Torrent;
+  onPause: () => void;
+  onResume: () => void;
+}
+
+function TorrentRow({ torrent, onPause, onResume }: Props) {
   const percent =
     torrent.totalBytes > 0
       ? (torrent.progressBytes / torrent.totalBytes) * 100
@@ -22,9 +28,17 @@ function TorrentRow({ torrent }: { torrent: Torrent }) {
 
   return (
     <li className="torrent">
-      <span className="torrent-name" title={torrent.name}>
-        {torrent.name}
-      </span>
+      <div className="torrent-header">
+        <span className="torrent-name" title={torrent.name}>
+          {torrent.name}
+        </span>
+        <div className="torrent-actions">
+          {active && <button onClick={onPause}>Pause</button>}
+          {torrent.state === "paused" && (
+            <button onClick={onResume}>Resume</button>
+          )}
+        </div>
+      </div>
       <progress value={percent} max={100} />
       <div className="torrent-stats">
         <span>{STATE_LABELS[torrent.state]}</span>

@@ -21,7 +21,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             torrents::add_torrent,
-            torrents::list_torrents
+            torrents::list_torrents,
+            torrents::pause_torrent,
+            torrents::resume_torrent
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use anyhow::{bail, ensure, Context};
 use librqbit::dht::Id20;
 use librqbit::{
-    AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, SessionOptions, TorrentStats,
-    TorrentStatsState,
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, ManagedTorrent, Session, SessionOptions,
+    TorrentStats, TorrentStatsState,
 };
 use serde::Serialize;
 use tauri::State;
@@ -166,9 +166,7 @@ impl AppState {
     fn list(&self) -> anyhow::Result<Vec<TorrentView>> {
         let mut views = Vec::new();
         for stored in self.db.list()? {
-            let info_hash = Id20::from_str(&stored.info_hash)
-                .with_context(|| format!("invalid info hash {}", stored.info_hash))?;
-            let stats = match self.session.get(info_hash.into()) {
+            let stats = match self.handle(&stored.info_hash)? {
                 Some(handle) => Ok(handle.stats()),
                 None => Err(self
                     .restore_errors
@@ -179,6 +177,24 @@ impl AppState {
             views.push(TorrentView::new(stored, stats));
         }
         Ok(views)
+    }
+
+    async fn set_paused(&self, info_hash: &str, paused: bool) -> anyhow::Result<()> {
+        let handle = self
+            .handle(info_hash)?
+            .with_context(|| format!("torrent {info_hash} is not loaded"))?;
+        if paused {
+            self.session.pause(&handle).await?;
+        } else {
+            self.session.unpause(&handle).await?;
+        }
+        self.db.set_paused(info_hash, paused)
+    }
+
+    fn handle(&self, info_hash: &str) -> anyhow::Result<Option<Arc<ManagedTorrent>>> {
+        let id =
+            Id20::from_str(info_hash).with_context(|| format!("invalid info hash {info_hash}"))?;
+        Ok(self.session.get(id.into()))
     }
 }
 
@@ -207,6 +223,19 @@ pub async fn add_torrent(path: String, state: State<'_, AppState>) -> Result<(),
 #[tauri::command]
 pub async fn list_torrents(state: State<'_, AppState>) -> Result<Vec<TorrentView>, String> {
     state.list().map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn pause_torrent(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
+    state.set_paused(&info_hash, true).await.map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn resume_torrent(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
+    state
+        .set_paused(&info_hash, false)
+        .await
+        .map_err(to_message)
 }
 
 #[cfg(test)]

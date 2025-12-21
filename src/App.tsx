@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { addTorrent, listTorrents } from "./api";
+import { addTorrent, listTorrents, pauseTorrent, resumeTorrent } from "./api";
 import type { Torrent } from "./api";
 import TorrentRow from "./TorrentRow";
 import "./App.css";
@@ -32,6 +32,11 @@ function App() {
     await refresh();
   }
 
+  async function run(action: Promise<void>) {
+    await action;
+    await refresh();
+  }
+
   return (
     <main className="container">
       <header className="toolbar">
@@ -45,7 +50,12 @@ function App() {
       ) : (
         <ul className="torrents">
           {torrents.map((torrent) => (
-            <TorrentRow key={torrent.infoHash} torrent={torrent} />
+            <TorrentRow
+              key={torrent.infoHash}
+              torrent={torrent}
+              onPause={() => run(pauseTorrent(torrent.infoHash))}
+              onResume={() => run(resumeTorrent(torrent.infoHash))}
+            />
           ))}
         </ul>
       )}

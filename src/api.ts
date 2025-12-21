@@ -27,3 +27,11 @@ export function listTorrents(): Promise<Torrent[]> {
 export function addTorrent(path: string): Promise<void> {
   return invoke("add_torrent", { path });
 }
+
+export function pauseTorrent(infoHash: string): Promise<void> {
+  return invoke("pause_torrent", { infoHash });
+}
+
+export function resumeTorrent(infoHash: string): Promise<void> {
+  return invoke("resume_torrent", { infoHash });
+}

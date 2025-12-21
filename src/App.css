@@ -48,12 +48,29 @@ h1 {
   border-top: 1px solid rgba(128, 128, 128, 0.3);
 }
 
+.torrent-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
 .torrent-name {
-  display: block;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.torrent-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.5rem;
+}
+
+.torrent-actions button {
+  padding: 0.3em 0.8em;
+  font-size: 0.85rem;
 }
 
 .torrent progress {
