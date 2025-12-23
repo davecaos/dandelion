@@ -35,3 +35,7 @@ export function pauseTorrent(infoHash: string): Promise<void> {
 export function resumeTorrent(infoHash: string): Promise<void> {
   return invoke("resume_torrent", { infoHash });
 }
+
+export function removeTorrent(infoHash: string): Promise<void> {
+  return invoke("remove_torrent", { infoHash });
+}

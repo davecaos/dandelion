@@ -23,7 +23,8 @@ pub fn run() {
             torrents::add_torrent,
             torrents::list_torrents,
             torrents::pause_torrent,
-            torrents::resume_torrent
+            torrents::resume_torrent,
+            torrents::remove_torrent
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

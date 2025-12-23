@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { addTorrent, listTorrents, pauseTorrent, resumeTorrent } from "./api";
+import {
+  addTorrent,
+  listTorrents,
+  pauseTorrent,
+  removeTorrent,
+  resumeTorrent,
+} from "./api";
 import type { Torrent } from "./api";
 import TorrentRow from "./TorrentRow";
 import "./App.css";
@@ -55,6 +61,7 @@ function App() {
               torrent={torrent}
               onPause={() => run(pauseTorrent(torrent.infoHash))}
               onResume={() => run(resumeTorrent(torrent.infoHash))}
+              onRemove={() => run(removeTorrent(torrent.infoHash))}
             />
           ))}
         </ul>

@@ -13,9 +13,10 @@ interface Props {
   torrent: Torrent;
   onPause: () => void;
   onResume: () => void;
+  onRemove: () => void;
 }
 
-function TorrentRow({ torrent, onPause, onResume }: Props) {
+function TorrentRow({ torrent, onPause, onResume, onRemove }: Props) {
   const percent =
     torrent.totalBytes > 0
       ? (torrent.progressBytes / torrent.totalBytes) * 100
@@ -37,6 +38,12 @@ function TorrentRow({ torrent, onPause, onResume }: Props) {
           {torrent.state === "paused" && (
             <button onClick={onResume}>Resume</button>
           )}
+          <button
+            onClick={onRemove}
+            title="Remove from the list. Downloaded files are kept."
+          >
+            Remove
+          </button>
         </div>
       </div>
       <progress value={percent} max={100} />

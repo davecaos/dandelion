@@ -94,6 +94,15 @@ impl Db {
         Ok(())
     }
 
+    pub fn delete(&self, info_hash: &str) -> anyhow::Result<()> {
+        let deleted = self
+            .conn()
+            .execute("DELETE FROM torrents WHERE info_hash = ?1", [info_hash])
+            .with_context(|| format!("deleting torrent {info_hash}"))?;
+        ensure!(deleted == 1, "torrent {info_hash} is not in the database");
+        Ok(())
+    }
+
     fn conn(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().expect("database mutex poisoned")
     }
@@ -167,6 +176,26 @@ mod tests {
         db.insert(&torrent("aaaa"), b"file").unwrap();
 
         assert!(db.set_paused("bbbb", true).is_err());
+        assert_eq!(db.list().unwrap(), [torrent("aaaa")]);
+    }
+
+    #[test]
+    fn deletes_only_the_requested_torrent() {
+        let db = memory_db();
+        db.insert(&torrent("aaaa"), b"first file").unwrap();
+        db.insert(&torrent("bbbb"), b"second file").unwrap();
+
+        db.delete("aaaa").unwrap();
+
+        assert_eq!(db.list().unwrap(), [torrent("bbbb")]);
+    }
+
+    #[test]
+    fn fails_to_delete_a_torrent_that_is_not_stored() {
+        let db = memory_db();
+        db.insert(&torrent("aaaa"), b"file").unwrap();
+
+        assert!(db.delete("bbbb").is_err());
         assert_eq!(db.list().unwrap(), [torrent("aaaa")]);
     }
 

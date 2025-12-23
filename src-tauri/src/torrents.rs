@@ -191,6 +191,16 @@ impl AppState {
         self.db.set_paused(info_hash, paused)
     }
 
+    async fn remove(&self, info_hash: &str) -> anyhow::Result<()> {
+        if let Some(handle) = self.handle(info_hash)? {
+            let delete_files = false;
+            self.session
+                .delete(handle.id().into(), delete_files)
+                .await?;
+        }
+        self.db.delete(info_hash)
+    }
+
     fn handle(&self, info_hash: &str) -> anyhow::Result<Option<Arc<ManagedTorrent>>> {
         let id =
             Id20::from_str(info_hash).with_context(|| format!("invalid info hash {info_hash}"))?;
@@ -236,6 +246,11 @@ pub async fn resume_torrent(info_hash: String, state: State<'_, AppState>) -> Re
         .set_paused(&info_hash, false)
         .await
         .map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn remove_torrent(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
+    state.remove(&info_hash).await.map_err(to_message)
 }
 
 #[cfg(test)]
