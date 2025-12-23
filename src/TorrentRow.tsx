@@ -28,7 +28,7 @@ function TorrentRow({ torrent, onPause, onResume, onRemove }: Props) {
   const size = formatBytes(torrent.totalBytes);
 
   return (
-    <li className="torrent">
+    <li className={`torrent torrent-${torrent.state}`}>
       <div className="torrent-header">
         <span className="torrent-name" title={torrent.name}>
           {torrent.name}
