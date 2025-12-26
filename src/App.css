@@ -8,6 +8,7 @@
   background-color: #f6f6f6;
   color-scheme: light dark;
   --accent: #396cd8;
+  --danger: #c0392b;
 
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -31,6 +32,20 @@
 h1 {
   margin: 0;
   font-size: 1.5rem;
+}
+
+.error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  color: var(--danger);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .empty {
@@ -83,7 +98,9 @@ h1 {
   gap: 0.5rem;
 }
 
-.torrent-actions button {
+.torrent-actions button,
+.error button {
+  flex-shrink: 0;
   padding: 0.3em 0.8em;
   font-size: 0.85rem;
 }
@@ -115,6 +132,13 @@ h1 {
   opacity: 0.8;
 }
 
+.torrent-error-message {
+  margin: 0.25rem 0 0;
+  font-size: 0.85rem;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
 button {
   border-radius: 8px;
   border: 1px solid transparent;
@@ -143,6 +167,7 @@ button:active {
     color: #f6f6f6;
     background-color: #2f2f2f;
     --accent: #6c9bf0;
+    --danger: #ff8a80;
   }
 
   button {

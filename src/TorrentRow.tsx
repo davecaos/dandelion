@@ -68,6 +68,9 @@ function TorrentRow({ torrent, onPause, onResume, onRemove }: Props) {
           <span>{torrent.eta} left</span>
         )}
       </div>
+      {torrent.error && (
+        <p className="torrent-error-message">{torrent.error}</p>
+      )}
     </li>
   );
 }
