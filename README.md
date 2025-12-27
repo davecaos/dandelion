@@ -1,7 +1,75 @@
-# Tauri + React + Typescript
+# Tauri Torrent
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+A small desktop BitTorrent client built with Tauri 2, React and TypeScript. It is a prototype: you add `.torrent` files, they download side by side, and the list is still there the next time you open the app.
 
-## Recommended IDE Setup
+## Features
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+- Add one or more `.torrent` files from a file dialog.
+- Every torrent downloads at the same time; there is no queue.
+- A live list with progress, state (checking files, downloading, seeding, paused or error), size, download and upload speed, connected peers and time left.
+- Pause, resume and remove a torrent.
+- The list is saved in a local SQLite database and restored when the app starts. Paused torrents stay paused.
+
+## Stack
+
+| Part              | Version                                                                        |
+| ----------------- | ------------------------------------------------------------------------------ |
+| Tauri             | 2.9.5                                                                          |
+| Rust              | 1.92.0, pinned in `rust-toolchain.toml`                                        |
+| TypeScript        | 5.9                                                                            |
+| React             | 19                                                                             |
+| Vite              | 7                                                                              |
+| BitTorrent engine | [librqbit](https://github.com/ikatson/rqbit) 8.1.1                             |
+| SQLite            | [rusqlite](https://github.com/rusqlite/rusqlite) 0.37 with the bundled SQLite |
+
+## Requirements
+
+- Node.js 20 (20.19 or newer) or Node.js 22.12 or newer, and npm.
+- [rustup](https://rustup.rs). It picks up the Rust version pinned in `rust-toolchain.toml`.
+- The [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
+
+## Development
+
+```sh
+npm install
+npm run tauri dev
+```
+
+The Rust tests:
+
+```sh
+cd src-tauri
+cargo test
+```
+
+## Build
+
+```sh
+npm run tauri build
+```
+
+The bundles are written to `src-tauri/target/release/bundle/`.
+
+## Where things are stored
+
+- The torrent list is `torrents.db` in the app data directory. On macOS that is `~/Library/Application Support/com.davecaos.tauri-torrent/torrents.db`.
+- Downloaded files go to the system Downloads folder.
+
+The database keeps a copy of each `.torrent` file, so the original can be moved or deleted after adding it.
+
+## Code layout
+
+- `src-tauri/src/db.rs`: the SQLite store.
+- `src-tauri/src/torrents.rs`: the librqbit session and the Tauri commands the UI calls.
+- `src/`: the React UI. It asks for the list once a second.
+
+## Limitations
+
+- Only `.torrent` files. Magnet links are not supported.
+- The download folder cannot be changed.
+- A file in the Downloads folder with the same name as one in the torrent is checked and reused, and the parts that do not match are overwritten.
+- Files are checked again every time the app starts, which takes a while for large torrents.
+- Removing a torrent from the list keeps its downloaded files.
+- There are no speed limits and no way to choose files inside a torrent.
+- The app listens for peers on the first free TCP port from 4240 to 4259 and asks the router to forward it over UPnP.
+- It has only been tested on macOS.
