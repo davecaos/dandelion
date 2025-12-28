@@ -12,9 +12,11 @@
   "app": {
     "windows": [
       {
-        "title": "tauri-torrent",
-        "width": 800,
-        "height": 600
+        "title": "Tauri Torrent",
+        "width": 900,
+        "height": 640,
+        "minWidth": 600,
+        "minHeight": 400
       }
     ],
     "security": {
