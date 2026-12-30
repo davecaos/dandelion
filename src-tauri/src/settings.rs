@@ -71,6 +71,38 @@ mod tests {
         assert!(with_download_limit(16 * 1024 - 1).validate(1).is_err());
         assert!(with_download_limit(16 * 1024).validate(1).is_ok());
         assert!(TorrentSettings::default().validate(1).is_ok());
+
+        let slow_upload = TorrentSettings {
+            upload_limit: NonZeroU32::new(1),
+            ..Default::default()
+        };
+        assert!(slow_upload.validate(1).is_err());
+    }
+
+    #[test]
+    fn reads_the_settings_the_frontend_sends() {
+        let settings: TorrentSettings = serde_json::from_value(serde_json::json!({
+            "downloadLimit": 65536,
+            "uploadLimit": null,
+            "onlyFiles": [0, 2],
+        }))
+        .unwrap();
+
+        assert_eq!(
+            settings,
+            TorrentSettings {
+                download_limit: NonZeroU32::new(65536),
+                upload_limit: None,
+                only_files: Some(vec![0, 2]),
+            }
+        );
+    }
+
+    #[test]
+    fn reads_settings_saved_before_a_field_existed() {
+        let settings: TorrentSettings = serde_json::from_str("{}").unwrap();
+
+        assert_eq!(settings, TorrentSettings::default());
     }
 
     #[test]

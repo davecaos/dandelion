@@ -101,6 +101,13 @@ From the root of the project:
 ```sh
 npm run tauri dev   # the app, reloading as you edit
 npm run build       # type check and production build
+npm test            # unit tests
+npm run test:e2e    # Playwright tests
 ```
 
-TypeScript runs in strict mode and fails on unused variables. The UI has no automated tests yet, so try your change in the app, in light and dark mode and in a narrow window.
+TypeScript runs in strict mode and fails on unused variables. The tests do not check how things look, so try your change in the app too, in light and dark mode and in a narrow window.
+
+Where to put a test:
+
+- **Next to the file, as `Name.test.tsx`,** for what one component or function does with its data. These run in jsdom, which has no layout and no `<dialog>` support.
+- **In [`e2e/`](../e2e/)** for what needs a real browser: layout, scrolling, dialogs, and actions that go through `App`. `openApp` in `fakeBackend.ts` opens the app with a fake Rust side. Add new commands there, and check what the UI sent with `calls`.

@@ -527,63 +527,216 @@ mod tests {
         }
     }
 
-    #[test]
-    fn applies_the_settings_of_a_torrent_and_keeps_them_when_it_is_loaded_again() {
-        const PIECE: u32 = 16 * 1024;
-        let dir = std::env::temp_dir().join(format!("dandelion-settings-{}", std::process::id()));
-        let show = dir.join("show");
-        std::fs::create_dir_all(&show).unwrap();
-        std::fs::write(show.join("1.mkv"), vec![1; PIECE as usize]).unwrap();
-        std::fs::write(show.join("2.mkv"), vec![2; 2 * PIECE as usize]).unwrap();
+    const PIECE: u32 = 16 * 1024;
 
-        tauri::async_runtime::block_on(async {
-            let torrent = create_torrent(
-                &show,
-                CreateTorrentOptions {
-                    piece_length: Some(PIECE),
-                    ..Default::default()
-                },
-                &BlockingSpawner::new(1),
-            )
-            .await
-            .unwrap();
-            let info_hash = torrent.info_hash().as_string();
-            let torrent_path = dir.join("show.torrent");
-            std::fs::write(&torrent_path, torrent.as_bytes().unwrap()).unwrap();
+    /// A torrent in the list, with its two files already downloaded.
+    struct Show {
+        dir: PathBuf,
+        torrent_path: PathBuf,
+        info_hash: String,
+        state: AppState,
+    }
+
+    impl Show {
+        async fn new(test: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("dandelion-{test}-{}", std::process::id()));
+            let show = dir.join("show");
+            std::fs::create_dir_all(&show).unwrap();
+            std::fs::write(show.join("1.mkv"), vec![1; PIECE as usize]).unwrap();
+            std::fs::write(show.join("2.mkv"), vec![2; 2 * PIECE as usize]).unwrap();
+            let (torrent_path, info_hash) = write_torrent(&show).await;
             let state = offline_state(&dir).await;
             state.add(torrent_path.to_str().unwrap()).await.unwrap();
-            let loaded = || state.loaded_handle(&info_hash).unwrap();
-            loaded().wait_until_initialized().await.unwrap();
+            let show = Self {
+                dir,
+                torrent_path,
+                info_hash,
+                state,
+            };
+            show.handle().wait_until_initialized().await.unwrap();
+            show
+        }
 
-            let files = state.options(&info_hash).unwrap().files;
+        fn handle(&self) -> Arc<ManagedTorrent> {
+            self.state.loaded_handle(&self.info_hash).unwrap()
+        }
+
+        fn view(&self) -> TorrentView {
+            self.state.list().unwrap().remove(0)
+        }
+    }
+
+    impl Drop for Show {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// Writes a .torrent file next to `content`, and returns its path and info hash.
+    async fn write_torrent(content: &Path) -> (PathBuf, String) {
+        let torrent = create_torrent(
+            content,
+            CreateTorrentOptions {
+                piece_length: Some(PIECE),
+                ..Default::default()
+            },
+            &BlockingSpawner::new(1),
+        )
+        .await
+        .unwrap();
+        let path = content.with_extension("torrent");
+        std::fs::write(&path, torrent.as_bytes().unwrap()).unwrap();
+        (path, torrent.info_hash().as_string())
+    }
+
+    #[test]
+    fn applies_the_settings_of_a_torrent_and_keeps_them_when_it_is_loaded_again() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("settings").await;
+            let Show {
+                state, info_hash, ..
+            } = &show;
+
+            let files = state.options(info_hash).unwrap().files;
             let largest = files.iter().max_by_key(|file| file.bytes).unwrap();
             let mut settings = TorrentSettings {
                 only_files: Some(vec![largest.id]),
                 ..Default::default()
             };
             assert_eq!(files.len(), 2);
-            assert_eq!(state.list().unwrap()[0].total_bytes, 3 * u64::from(PIECE));
+            assert_eq!(show.view().total_bytes, 3 * u64::from(PIECE));
 
             state
-                .update_settings(&info_hash, settings.clone())
+                .update_settings(info_hash, settings.clone())
                 .await
                 .unwrap();
-            assert_eq!(state.list().unwrap()[0].total_bytes, 2 * u64::from(PIECE));
+            assert_eq!(show.view().total_bytes, 2 * u64::from(PIECE));
 
             settings.download_limit = NonZeroU32::new(PIECE);
-            let before = loaded();
+            let before = show.handle();
             state
-                .update_settings(&info_hash, settings.clone())
+                .update_settings(info_hash, settings.clone())
                 .await
                 .unwrap();
-            assert!(!Arc::ptr_eq(&before, &loaded()));
-            loaded().wait_until_initialized().await.unwrap();
-            assert_eq!(state.list().unwrap()[0].total_bytes, 2 * u64::from(PIECE));
-            assert_eq!(state.options(&info_hash).unwrap().settings, settings);
+            assert!(!Arc::ptr_eq(&before, &show.handle()));
+            show.handle().wait_until_initialized().await.unwrap();
+            assert_eq!(show.view().total_bytes, 2 * u64::from(PIECE));
+            assert_eq!(state.options(info_hash).unwrap().settings, settings);
 
             settings.only_files = Some(vec![2]);
-            assert!(state.update_settings(&info_hash, settings).await.is_err());
+            assert!(state.update_settings(info_hash, settings).await.is_err());
         });
-        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn adds_a_torrent_only_once() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("twice").await;
+
+            let error = show
+                .state
+                .add(show.torrent_path.to_str().unwrap())
+                .await
+                .unwrap_err();
+
+            assert_eq!(error.to_string(), "this torrent is already in the list");
+            assert_eq!(show.state.list().unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn rejects_files_that_are_not_torrents() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("invalid").await;
+            let too_large = show.dir.join("large.torrent");
+            std::fs::File::create(&too_large)
+                .unwrap()
+                .set_len(MAX_TORRENT_FILE_BYTES + 1)
+                .unwrap();
+
+            let add = async |path: &Path| show.state.add(path.to_str().unwrap()).await;
+            let error = add(&too_large).await.unwrap_err();
+            assert!(error.to_string().contains("too large"), "{error}");
+            assert!(add(&show.dir.join("show/1.mkv")).await.is_err());
+            assert!(add(&show.dir.join("missing.torrent")).await.is_err());
+            assert_eq!(show.state.list().unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn pauses_and_resumes_a_torrent_and_remembers_it() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("pause").await;
+            let stored_as_paused = || show.state.db.list().unwrap()[0].paused;
+            assert_eq!(show.view().state, TorrentState::Seeding);
+
+            show.state.set_paused(&show.info_hash, true).await.unwrap();
+            assert_eq!(show.view().state, TorrentState::Paused);
+            assert!(stored_as_paused());
+
+            show.state.set_paused(&show.info_hash, false).await.unwrap();
+            assert_eq!(show.view().state, TorrentState::Seeding);
+            assert!(!stored_as_paused());
+        });
+    }
+
+    #[test]
+    fn keeps_the_downloaded_files_of_a_removed_torrent() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("remove").await;
+
+            show.state.remove(&show.info_hash).await.unwrap();
+
+            assert!(show.state.list().unwrap().is_empty());
+            assert!(show.state.handle(&show.info_hash).unwrap().is_none());
+            assert!(show.dir.join("show/1.mkv").exists());
+            assert!(show.dir.join("show/2.mkv").exists());
+        });
+    }
+
+    #[test]
+    fn reveals_a_file_in_the_folder_the_torrent_downloads_to() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("reveal").await;
+            let movie = show.dir.join("movie.mkv");
+            std::fs::write(&movie, vec![3; PIECE as usize]).unwrap();
+            let (movie_torrent, movie_hash) = write_torrent(&movie).await;
+            show.state
+                .add(movie_torrent.to_str().unwrap())
+                .await
+                .unwrap();
+
+            let first_entry = |info_hash| show.state.first_entry(info_hash).unwrap();
+            let episode = first_entry(&show.info_hash);
+            assert!(episode.is_file());
+            assert_eq!(episode.parent(), Some(show.dir.join("show").as_path()));
+            assert_eq!(first_entry(&movie_hash), movie);
+            let kinds: Vec<_> = show.state.list().unwrap().iter().map(|v| v.kind).collect();
+            assert_eq!(kinds, [FileKind::Folder, FileKind::Video]);
+        });
+    }
+
+    #[test]
+    fn lists_and_removes_a_torrent_that_could_not_be_restored() {
+        tauri::async_runtime::block_on(async {
+            let info_hash = "a".repeat(40);
+            let mut state = offline_state(&std::env::temp_dir()).await;
+            let torrent = StoredTorrent {
+                info_hash: info_hash.clone(),
+                ..stored()
+            };
+            state.db.insert(&torrent, b"broken").unwrap();
+            state
+                .restore_errors
+                .insert(info_hash.clone(), "could not be loaded".to_owned());
+
+            let view = state.list().unwrap().remove(0);
+            assert_eq!(view.state, TorrentState::Error);
+            assert_eq!(view.error.as_deref(), Some("could not be loaded"));
+            assert!(state.set_paused(&info_hash, true).await.is_err());
+
+            state.remove(&info_hash).await.unwrap();
+            assert!(state.list().unwrap().is_empty());
+        });
     }
 }

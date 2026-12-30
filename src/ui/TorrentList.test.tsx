@@ -1,0 +1,110 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import type { Torrent, TorrentState } from "../api";
+import TorrentList from "./TorrentList";
+
+const TORRENT: Torrent = {
+  infoHash: "aaaa",
+  name: "debian.iso",
+  kind: "diskImage",
+  state: "downloading",
+  totalBytes: 4096,
+  progressBytes: 1024,
+  downloadSpeed: 2048,
+  uploadSpeed: 512,
+  peers: 1,
+  eta: "5m",
+  error: null,
+};
+
+afterEach(cleanup);
+
+function renderTorrent(changes: Partial<Torrent> = {}) {
+  const torrent = { ...TORRENT, ...changes };
+  const callbacks = {
+    onReveal: vi.fn(),
+    onPause: vi.fn(),
+    onResume: vi.fn(),
+    onRemove: vi.fn(),
+    onSettings: vi.fn(),
+  };
+  render(<TorrentList torrents={[torrent]} {...callbacks} />);
+  return { torrent, callbacks };
+}
+
+test("shows the progress of a download", () => {
+  renderTorrent();
+
+  for (const text of [
+    "Downloading",
+    "25.0%",
+    "1.0 KiB of 4.0 KiB",
+    "2.0 KiB/s",
+    "512 B/s",
+    "1 peer",
+    "5m left",
+  ]) {
+    expect(screen.getByText(text)).toBeDefined();
+  }
+});
+
+test("hides speeds, peers and time left while paused", () => {
+  renderTorrent({ state: "paused" });
+
+  expect(screen.getByText("1.0 KiB of 4.0 KiB")).toBeDefined();
+  expect(screen.queryByTitle("Download speed")).toBeNull();
+  expect(screen.queryByText("1 peer")).toBeNull();
+  expect(screen.queryByText("5m left")).toBeNull();
+});
+
+test("shows only the size while checking the files", () => {
+  renderTorrent({ state: "checking" });
+
+  expect(screen.getByText("Checking files")).toBeDefined();
+  expect(screen.getByText("4.0 KiB")).toBeDefined();
+});
+
+test("shows what went wrong with a torrent", () => {
+  renderTorrent({ state: "error", error: "disk is full" });
+
+  expect(screen.getByText("Error")).toBeDefined();
+  expect(screen.getByText("disk is full")).toBeDefined();
+});
+
+test("shows an empty torrent at 0%", () => {
+  renderTorrent({ totalBytes: 0, progressBytes: 0 });
+
+  expect(screen.getByText("0.0%")).toBeDefined();
+});
+
+test.each<[TorrentState, string[]]>([
+  ["downloading", ["Pause", "Remove", "Settings"]],
+  ["seeding", ["Pause", "Remove", "Settings"]],
+  ["paused", ["Resume", "Remove", "Settings"]],
+  ["checking", ["Remove", "Settings"]],
+  ["error", ["Remove", "Settings"]],
+])("offers the right buttons when %s", (state, expected) => {
+  renderTorrent({ state });
+
+  const labels = screen
+    .getAllByRole("button")
+    .flatMap((button) => button.getAttribute("aria-label") ?? []);
+  expect(labels).toEqual(expected);
+});
+
+test.each([
+  ["Pause", "downloading", "onPause"],
+  ["Resume", "paused", "onResume"],
+  ["Remove", "downloading", "onRemove"],
+  ["Settings", "downloading", "onSettings"],
+  [/debian\.iso/, "downloading", "onReveal"],
+] as const)("clicking %s runs only its action", async (name, state, action) => {
+  const { torrent, callbacks } = renderTorrent({ state });
+
+  await userEvent.click(screen.getByRole("button", { name }));
+
+  for (const [key, callback] of Object.entries(callbacks)) {
+    expect(callback.mock.calls, key).toEqual(key === action ? [[torrent]] : []);
+  }
+});

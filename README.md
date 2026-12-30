@@ -43,12 +43,16 @@ npm install
 npm run tauri dev
 ```
 
-The Rust tests:
+## Tests
 
 ```sh
-cd src-tauri
-cargo test
+npm test                        # UI unit tests, with Vitest
+npx playwright install webkit   # once, before the first npm run test:e2e
+npm run test:e2e                # the whole UI in WebKit, with Playwright
+cd src-tauri && cargo test      # Rust tests
 ```
+
+The UI tests need Node.js 22.22.2 or newer 22.x, or 24.15 or newer. The Playwright tests replace the Rust side with a fake one, so they download nothing.
 
 ## Build
 
@@ -75,6 +79,7 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 - `src/`: the React UI. It asks for the list once a second. [Its README](src/README.md) explains how it is built and how to add components.
 - `src/components/`: the generic components, which know nothing about torrents.
 - `src/ui/`: the parts of this app, built from those components.
+- `e2e/`: the Playwright tests.
 
 ## Limitations
 

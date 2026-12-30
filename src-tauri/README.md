@@ -89,7 +89,7 @@ cargo fmt --check
 cargo clippy --all-targets
 ```
 
-Tests live at the end of each file. They use an in-memory database and, where a session is needed, one with no network (`offline_state` in `torrents.rs`). Keep it that way: `AppState::new` joins the DHT and asks the router to open a port.
+Tests live at the end of each file. They use an in-memory database and, where a session is needed, one with no network (`offline_state` in `torrents.rs`, or `Show` for one that already has a torrent). Keep it that way: `AppState::new` joins the DHT and asks the router to open a port.
 
 ## Dependencies
 
