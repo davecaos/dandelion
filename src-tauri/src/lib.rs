@@ -1,4 +1,6 @@
 mod db;
+mod file_kind;
+mod settings;
 mod torrents;
 
 use tauri::Manager;
@@ -24,7 +26,10 @@ pub fn run() {
             torrents::list_torrents,
             torrents::pause_torrent,
             torrents::resume_torrent,
-            torrents::remove_torrent
+            torrents::remove_torrent,
+            torrents::reveal_torrent,
+            torrents::torrent_options,
+            torrents::update_torrent_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

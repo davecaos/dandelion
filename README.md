@@ -11,7 +11,10 @@ A small desktop BitTorrent client built with Tauri 2, React and TypeScript. It i
 - Add one or more `.torrent` files from a file dialog.
 - Every torrent downloads at the same time; there is no queue.
 - A live list with progress, state (checking files, downloading, seeding, paused or error), size, download and upload speed, connected peers and time left.
+- An icon on each torrent for the type of file it is: folder, video, audio, image, document, archive or disk image.
+- Click a torrent to show its files in the folder they download to.
 - Pause, resume and remove a torrent.
+- Settings for each torrent: a download limit, an upload limit and which files to download.
 - The list is saved in a local SQLite database and restored when the app starts. Paused torrents stay paused.
 
 ## Stack
@@ -64,6 +67,8 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 ## Code layout
 
 - `src-tauri/src/db.rs`: the SQLite store.
+- `src-tauri/src/file_kind.rs`: the type of a file, from its extension.
+- `src-tauri/src/settings.rs`: the settings of a torrent and their limits.
 - `src-tauri/src/torrents.rs`: the librqbit session and the Tauri commands the UI calls.
 - `src/`: the React UI. It asks for the list once a second.
 
@@ -74,6 +79,7 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 - A file in the Downloads folder with the same name as one in the torrent is checked and reused, and the parts that do not match are overwritten.
 - Files are checked again every time the app starts, which takes a while for large torrents.
 - Removing a torrent from the list keeps its downloaded files.
-- There are no speed limits and no way to choose files inside a torrent.
+- Changing the speed limit of a torrent checks its files again before it goes on.
+- Files that are not chosen still appear in the folder, empty or partly downloaded.
 - The app listens for peers on the first free TCP port from 4240 to 4259 and asks the router to forward it over UPnP.
 - It has only been tested on macOS.

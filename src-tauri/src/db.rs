@@ -2,7 +2,9 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{ensure, Context};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::settings::TorrentSettings;
 
 #[derive(Debug, PartialEq)]
 pub struct StoredTorrent {
@@ -21,16 +23,22 @@ impl Db {
         let conn = Connection::open(path)
             .with_context(|| format!("opening database {}", path.display()))?;
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS torrents (
+            "PRAGMA foreign_keys = ON;
+            CREATE TABLE IF NOT EXISTS torrents (
                 info_hash TEXT PRIMARY KEY NOT NULL,
                 name TEXT NOT NULL,
                 torrent_file BLOB NOT NULL,
                 total_bytes INTEGER NOT NULL,
                 paused INTEGER NOT NULL DEFAULT 0,
                 added_at INTEGER NOT NULL DEFAULT (unixepoch())
+            );
+            CREATE TABLE IF NOT EXISTS torrent_settings (
+                info_hash TEXT PRIMARY KEY NOT NULL
+                    REFERENCES torrents (info_hash) ON DELETE CASCADE,
+                settings TEXT NOT NULL
             )",
         )
-        .context("creating the torrents table")?;
+        .context("creating the tables")?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -94,6 +102,34 @@ impl Db {
         Ok(())
     }
 
+    pub fn settings(&self, info_hash: &str) -> anyhow::Result<TorrentSettings> {
+        let json: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT settings FROM torrent_settings WHERE info_hash = ?1",
+                [info_hash],
+                |row| row.get(0),
+            )
+            .optional()
+            .with_context(|| format!("reading the settings of {info_hash}"))?;
+        match json {
+            Some(json) => serde_json::from_str(&json)
+                .with_context(|| format!("reading the settings of {info_hash}")),
+            None => Ok(TorrentSettings::default()),
+        }
+    }
+
+    pub fn set_settings(&self, info_hash: &str, settings: &TorrentSettings) -> anyhow::Result<()> {
+        self.conn()
+            .execute(
+                "INSERT INTO torrent_settings (info_hash, settings) VALUES (?1, ?2)
+                 ON CONFLICT (info_hash) DO UPDATE SET settings = excluded.settings",
+                params![info_hash, serde_json::to_string(settings)?],
+            )
+            .with_context(|| format!("saving the settings of {info_hash}"))?;
+        Ok(())
+    }
+
     pub fn delete(&self, info_hash: &str) -> anyhow::Result<()> {
         let deleted = self
             .conn()
@@ -110,6 +146,8 @@ impl Db {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU32;
+
     use super::*;
 
     fn memory_db() -> Db {
@@ -177,6 +215,43 @@ mod tests {
 
         assert!(db.set_paused("bbbb", true).is_err());
         assert_eq!(db.list().unwrap(), [torrent("aaaa")]);
+    }
+
+    #[test]
+    fn stores_the_settings_of_each_torrent() {
+        let db = memory_db();
+        db.insert(&torrent("aaaa"), b"first file").unwrap();
+        db.insert(&torrent("bbbb"), b"second file").unwrap();
+        let mut settings = TorrentSettings {
+            download_limit: NonZeroU32::new(65536),
+            upload_limit: None,
+            only_files: Some(vec![0, 2]),
+        };
+
+        db.set_settings("bbbb", &settings).unwrap();
+        assert_eq!(db.settings("bbbb").unwrap(), settings);
+        assert_eq!(db.settings("aaaa").unwrap(), TorrentSettings::default());
+
+        settings.only_files = None;
+        db.set_settings("bbbb", &settings).unwrap();
+        assert_eq!(db.settings("bbbb").unwrap(), settings);
+    }
+
+    #[test]
+    fn forgets_the_settings_of_a_deleted_torrent() {
+        let db = memory_db();
+        db.insert(&torrent("aaaa"), b"file").unwrap();
+        let settings = TorrentSettings {
+            only_files: Some(vec![1]),
+            ..Default::default()
+        };
+        db.set_settings("aaaa", &settings).unwrap();
+
+        db.delete("aaaa").unwrap();
+        db.insert(&torrent("aaaa"), b"file").unwrap();
+
+        assert_eq!(db.settings("aaaa").unwrap(), TorrentSettings::default());
+        assert!(db.set_settings("bbbb", &settings).is_err());
     }
 
     #[test]

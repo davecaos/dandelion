@@ -12,10 +12,14 @@ import {
   pauseTorrent,
   removeTorrent,
   resumeTorrent,
+  revealTorrent,
+  torrentOptions,
+  updateTorrentSettings,
 } from "./api";
-import type { Torrent } from "./api";
+import type { Torrent, TorrentOptions } from "./api";
 import Splash from "./Splash";
 import TorrentRow from "./TorrentRow";
+import TorrentSettingsDialog from "./TorrentSettingsDialog";
 import dandelionIcon from "./assets/dandelion.svg";
 import "./App.css";
 
@@ -30,6 +34,10 @@ function App() {
   const [torrents, setTorrents] = useState<Torrent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [editing, setEditing] = useState<{
+    torrent: Torrent;
+    options: TorrentOptions;
+  } | null>(null);
 
   async function refresh() {
     try {
@@ -77,6 +85,10 @@ function App() {
     await refresh();
   }
 
+  async function openSettings(torrent: Torrent) {
+    setEditing({ torrent, options: await torrentOptions(torrent.infoHash) });
+  }
+
   if (!ready) {
     return <Splash />;
   }
@@ -118,12 +130,25 @@ function App() {
             <TorrentRow
               key={torrent.infoHash}
               torrent={torrent}
+              onReveal={() => run(() => revealTorrent(torrent.infoHash))}
               onPause={() => run(() => pauseTorrent(torrent.infoHash))}
               onResume={() => run(() => resumeTorrent(torrent.infoHash))}
               onRemove={() => run(() => removeTorrent(torrent.infoHash))}
+              onSettings={() => run(() => openSettings(torrent))}
             />
           ))}
         </ul>
+      )}
+      {editing !== null && (
+        <TorrentSettingsDialog
+          name={editing.torrent.name}
+          options={editing.options}
+          onClose={() => setEditing(null)}
+          onSave={(settings) => {
+            setEditing(null);
+            run(() => updateTorrentSettings(editing.torrent.infoHash, settings));
+          }}
+        />
       )}
     </main>
   );

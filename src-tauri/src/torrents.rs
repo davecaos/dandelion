@@ -8,13 +8,15 @@ use std::sync::Arc;
 use anyhow::{bail, ensure, Context};
 use librqbit::dht::Id20;
 use librqbit::{
-    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListenerOptions,
-    ManagedTorrent, Session, SessionOptions, TorrentStats, TorrentStatsState,
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, FileInfos,
+    ListenerOptions, ManagedTorrent, Session, SessionOptions, TorrentStats, TorrentStatsState,
 };
 use serde::Serialize;
 use tauri::State;
 
 use crate::db::{Db, StoredTorrent};
+use crate::file_kind::FileKind;
+use crate::settings::TorrentSettings;
 
 const LISTEN_PORTS: Range<u16> = 4240..4260;
 const MAX_TORRENT_FILE_BYTES: u64 = 10 * 1024 * 1024;
@@ -36,6 +38,7 @@ enum TorrentState {
 pub struct TorrentView {
     info_hash: String,
     name: String,
+    kind: FileKind,
     state: TorrentState,
     total_bytes: u64,
     progress_bytes: u64,
@@ -46,23 +49,44 @@ pub struct TorrentView {
     error: Option<String>,
 }
 
+#[derive(Serialize)]
+struct TorrentFile {
+    id: usize,
+    path: PathBuf,
+    bytes: u64,
+}
+
+#[derive(Serialize)]
+pub struct TorrentOptions {
+    settings: TorrentSettings,
+    files: Vec<TorrentFile>,
+}
+
 impl TorrentView {
-    fn new(stored: StoredTorrent, stats: Result<TorrentStats, String>) -> Self {
-        let (state, progress_bytes, error, live) = match stats {
+    fn new(stored: StoredTorrent, kind: FileKind, stats: Result<TorrentStats, String>) -> Self {
+        let (state, total_bytes, progress_bytes, error, live) = match stats {
             Ok(stats) => (
                 torrent_state(&stats),
+                stats.total_bytes,
                 stats.progress_bytes,
                 stats.error,
                 stats.live,
             ),
-            Err(reason) => (TorrentState::Error, 0, Some(reason), None),
+            Err(reason) => (
+                TorrentState::Error,
+                stored.total_bytes,
+                0,
+                Some(reason),
+                None,
+            ),
         };
         let live = live.as_ref();
         Self {
             info_hash: stored.info_hash,
             name: stored.name,
+            kind,
             state,
-            total_bytes: stored.total_bytes,
+            total_bytes,
             progress_bytes,
             download_speed: live.map_or(0, |live| bytes_per_second(live.download_speed.mbps)),
             upload_speed: live.map_or(0, |live| bytes_per_second(live.upload_speed.mbps)),
@@ -82,6 +106,13 @@ fn torrent_state(stats: &TorrentStats) -> TorrentState {
         TorrentStatsState::Live if stats.finished => TorrentState::Seeding,
         TorrentStatsState::Live => TorrentState::Downloading,
         TorrentStatsState::Error => TorrentState::Error,
+    }
+}
+
+fn file_kind(files: &FileInfos) -> FileKind {
+    match files.as_slice() {
+        [file] => FileKind::from_file_name(&file.relative_filename),
+        _ => FileKind::Folder,
     }
 }
 
@@ -124,7 +155,7 @@ impl AppState {
 
         let mut restore_errors = HashMap::new();
         for stored in db.list()? {
-            if let Err(error) = restore(&session, &db, &stored).await {
+            if let Err(error) = load(&session, &db, &stored.info_hash, stored.paused).await {
                 restore_errors.insert(stored.info_hash, to_message(error));
             }
         }
@@ -181,23 +212,27 @@ impl AppState {
     fn list(&self) -> anyhow::Result<Vec<TorrentView>> {
         let mut views = Vec::new();
         for stored in self.db.list()? {
-            let stats = match self.handle(&stored.info_hash)? {
-                Some(handle) => Ok(handle.stats()),
-                None => Err(self
-                    .restore_errors
-                    .get(&stored.info_hash)
-                    .cloned()
-                    .unwrap_or_else(|| "this torrent is not loaded".to_owned())),
+            let (kind, stats) = match self.handle(&stored.info_hash)? {
+                Some(handle) => (
+                    handle.with_metadata(|metadata| file_kind(&metadata.file_infos))?,
+                    Ok(handle.stats()),
+                ),
+                None => (
+                    FileKind::from_file_name(Path::new(&stored.name)),
+                    Err(self
+                        .restore_errors
+                        .get(&stored.info_hash)
+                        .cloned()
+                        .unwrap_or_else(|| "this torrent is not loaded".to_owned())),
+                ),
             };
-            views.push(TorrentView::new(stored, stats));
+            views.push(TorrentView::new(stored, kind, stats));
         }
         Ok(views)
     }
 
     async fn set_paused(&self, info_hash: &str, paused: bool) -> anyhow::Result<()> {
-        let handle = self
-            .handle(info_hash)?
-            .with_context(|| format!("torrent {info_hash} is not loaded"))?;
+        let handle = self.loaded_handle(info_hash)?;
         if paused {
             self.session.pause(&handle).await?;
         } else {
@@ -216,6 +251,77 @@ impl AppState {
         self.db.delete(info_hash)
     }
 
+    /// The first file or folder of the torrent inside the folder it downloads to.
+    fn first_entry(&self, info_hash: &str) -> anyhow::Result<PathBuf> {
+        let handle = self.loaded_handle(info_hash)?;
+        let entry = handle.with_metadata(|metadata| {
+            let file = metadata.file_infos.first()?;
+            Some(PathBuf::from(file.relative_filename.iter().next()?))
+        })?;
+        let entry = entry.with_context(|| format!("torrent {info_hash} has no files"))?;
+        Ok(handle.output_folder().join(entry))
+    }
+
+    fn options(&self, info_hash: &str) -> anyhow::Result<TorrentOptions> {
+        let files = self.loaded_handle(info_hash)?.with_metadata(|metadata| {
+            metadata
+                .file_infos
+                .iter()
+                .enumerate()
+                .filter(|(_, file)| !file.attrs.padding)
+                .map(|(id, file)| TorrentFile {
+                    id,
+                    path: file.relative_filename.clone(),
+                    bytes: file.len,
+                })
+                .collect()
+        })?;
+        Ok(TorrentOptions {
+            settings: self.db.settings(info_hash)?,
+            files,
+        })
+    }
+
+    async fn update_settings(
+        &self,
+        info_hash: &str,
+        settings: TorrentSettings,
+    ) -> anyhow::Result<()> {
+        let handle = self.loaded_handle(info_hash)?;
+        let file_count = handle.with_metadata(|metadata| metadata.file_infos.len())?;
+        settings.validate(file_count)?;
+        let previous = self.db.settings(info_hash)?;
+        if settings == previous {
+            return Ok(());
+        }
+        self.db.set_settings(info_hash, &settings)?;
+
+        let ready = matches!(
+            handle.stats().state,
+            TorrentStatsState::Live | TorrentStatsState::Paused
+        );
+        if ready && settings.limits() == previous.limits() {
+            let files = match settings.only_files {
+                Some(files) => files.into_iter().collect(),
+                None => (0..file_count).collect(),
+            };
+            self.session.update_only_files(&handle, &files).await
+        } else {
+            // librqbit only takes the limits of a torrent when it is added.
+            let paused = handle.is_paused();
+            let delete_files = false;
+            self.session
+                .delete(handle.id().into(), delete_files)
+                .await?;
+            load(&self.session, &self.db, info_hash, paused).await
+        }
+    }
+
+    fn loaded_handle(&self, info_hash: &str) -> anyhow::Result<Arc<ManagedTorrent>> {
+        self.handle(info_hash)?
+            .with_context(|| format!("torrent {info_hash} is not loaded"))
+    }
+
     fn handle(&self, info_hash: &str) -> anyhow::Result<Option<Arc<ManagedTorrent>>> {
         let id =
             Id20::from_str(info_hash).with_context(|| format!("invalid info hash {info_hash}"))?;
@@ -223,11 +329,19 @@ impl AppState {
     }
 }
 
-async fn restore(session: &Arc<Session>, db: &Db, stored: &StoredTorrent) -> anyhow::Result<()> {
-    let torrent_file = db.torrent_file(&stored.info_hash)?;
+async fn load(
+    session: &Arc<Session>,
+    db: &Db,
+    info_hash: &str,
+    paused: bool,
+) -> anyhow::Result<()> {
+    let torrent_file = db.torrent_file(info_hash)?;
+    let settings = db.settings(info_hash)?;
     let options = AddTorrentOptions {
         overwrite: true,
-        paused: stored.paused,
+        paused,
+        ratelimits: settings.limits(),
+        only_files: settings.only_files,
         ..Default::default()
     };
     session
@@ -268,8 +382,41 @@ pub async fn remove_torrent(info_hash: String, state: State<'_, AppState>) -> Re
     state.remove(&info_hash).await.map_err(to_message)
 }
 
+#[tauri::command]
+pub async fn reveal_torrent(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
+    let path = state.first_entry(&info_hash).map_err(to_message)?;
+    // Opening the path instead would run a torrent that is named like an app bundle.
+    tauri_plugin_opener::reveal_item_in_dir(&path)
+        .with_context(|| format!("showing {}", path.display()))
+        .map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn torrent_options(
+    info_hash: String,
+    state: State<'_, AppState>,
+) -> Result<TorrentOptions, String> {
+    state.options(&info_hash).map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn update_torrent_settings(
+    info_hash: String,
+    settings: TorrentSettings,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .update_settings(&info_hash, settings)
+        .await
+        .map_err(to_message)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU32;
+
+    use librqbit::{create_torrent, spawn_utils::BlockingSpawner, CreateTorrentOptions};
+
     use super::*;
 
     fn stored() -> StoredTorrent {
@@ -325,7 +472,11 @@ mod tests {
 
     #[test]
     fn shows_a_torrent_that_is_not_in_the_session_as_an_error() {
-        let view = TorrentView::new(stored(), Err("could not be loaded".to_owned()));
+        let view = TorrentView::new(
+            stored(),
+            FileKind::DiskImage,
+            Err("could not be loaded".to_owned()),
+        );
 
         assert_eq!(view.state, TorrentState::Error);
         assert_eq!(view.error.as_deref(), Some("could not be loaded"));
@@ -334,13 +485,18 @@ mod tests {
 
     #[test]
     fn serializes_with_the_field_names_the_frontend_reads() {
-        let view = TorrentView::new(stored(), Ok(stats(TorrentStatsState::Live, false)));
+        let view = TorrentView::new(
+            stored(),
+            FileKind::DiskImage,
+            Ok(stats(TorrentStatsState::Live, false)),
+        );
 
         assert_eq!(
             serde_json::to_value(view).unwrap(),
             serde_json::json!({
                 "infoHash": "aaaa",
                 "name": "debian.iso",
+                "kind": "diskImage",
                 "state": "downloading",
                 "totalBytes": 4096,
                 "progressBytes": 1024,
@@ -351,5 +507,83 @@ mod tests {
                 "error": null,
             })
         );
+    }
+
+    async fn offline_state(download_dir: &Path) -> AppState {
+        let session = Session::new_with_opts(
+            download_dir.to_owned(),
+            SessionOptions {
+                dht: None,
+                disable_local_service_discovery: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        AppState {
+            session,
+            db: Db::open(Path::new(":memory:")).unwrap(),
+            restore_errors: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn applies_the_settings_of_a_torrent_and_keeps_them_when_it_is_loaded_again() {
+        const PIECE: u32 = 16 * 1024;
+        let dir = std::env::temp_dir().join(format!("dandelion-settings-{}", std::process::id()));
+        let show = dir.join("show");
+        std::fs::create_dir_all(&show).unwrap();
+        std::fs::write(show.join("1.mkv"), vec![1; PIECE as usize]).unwrap();
+        std::fs::write(show.join("2.mkv"), vec![2; 2 * PIECE as usize]).unwrap();
+
+        tauri::async_runtime::block_on(async {
+            let torrent = create_torrent(
+                &show,
+                CreateTorrentOptions {
+                    piece_length: Some(PIECE),
+                    ..Default::default()
+                },
+                &BlockingSpawner::new(1),
+            )
+            .await
+            .unwrap();
+            let info_hash = torrent.info_hash().as_string();
+            let torrent_path = dir.join("show.torrent");
+            std::fs::write(&torrent_path, torrent.as_bytes().unwrap()).unwrap();
+            let state = offline_state(&dir).await;
+            state.add(torrent_path.to_str().unwrap()).await.unwrap();
+            let loaded = || state.loaded_handle(&info_hash).unwrap();
+            loaded().wait_until_initialized().await.unwrap();
+
+            let files = state.options(&info_hash).unwrap().files;
+            let largest = files.iter().max_by_key(|file| file.bytes).unwrap();
+            let mut settings = TorrentSettings {
+                only_files: Some(vec![largest.id]),
+                ..Default::default()
+            };
+            assert_eq!(files.len(), 2);
+            assert_eq!(state.list().unwrap()[0].total_bytes, 3 * u64::from(PIECE));
+
+            state
+                .update_settings(&info_hash, settings.clone())
+                .await
+                .unwrap();
+            assert_eq!(state.list().unwrap()[0].total_bytes, 2 * u64::from(PIECE));
+
+            settings.download_limit = NonZeroU32::new(PIECE);
+            let before = loaded();
+            state
+                .update_settings(&info_hash, settings.clone())
+                .await
+                .unwrap();
+            assert!(!Arc::ptr_eq(&before, &loaded()));
+            loaded().wait_until_initialized().await.unwrap();
+            assert_eq!(state.list().unwrap()[0].total_bytes, 2 * u64::from(PIECE));
+            assert_eq!(state.options(&info_hash).unwrap().settings, settings);
+
+            settings.only_files = Some(vec![2]);
+            assert!(state.update_settings(&info_hash, settings).await.is_err());
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
