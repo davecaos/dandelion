@@ -64,7 +64,7 @@ The bundles are written to `src-tauri/target/release/bundle/`.
 
 ## Where things are stored
 
-- The torrent list is `torrents.db` in the app data directory. On macOS that is `~/Library/Application Support/com.dandelion.tauri-torrent/torrents.db`.
+- The torrent list is `torrents.db` in the app data directory. On macOS that is `~/Library/Application Support/com.dandelion.desktop/torrents.db`.
 - Downloaded files go to the system Downloads folder.
 
 The database keeps a copy of each `.torrent` file, so the original can be moved or deleted after adding it.
