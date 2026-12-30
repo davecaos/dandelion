@@ -1,4 +1,10 @@
 import { useEffect, useState } from "react";
+import {
+  FileArrowDownIcon,
+  PlusIcon,
+  WarningCircleIcon,
+  XIcon,
+} from "@phosphor-icons/react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   addTorrent,
@@ -8,10 +14,13 @@ import {
   resumeTorrent,
 } from "./api";
 import type { Torrent } from "./api";
+import Splash from "./Splash";
 import TorrentRow from "./TorrentRow";
+import dandelionIcon from "./assets/dandelion.svg";
 import "./App.css";
 
 const REFRESH_INTERVAL_MS = 1000;
+const SPLASH_MIN_MS = 3000;
 
 function fileName(path: string) {
   return path.split(/[\\/]/).pop();
@@ -20,6 +29,7 @@ function fileName(path: string) {
 function App() {
   const [torrents, setTorrents] = useState<Torrent[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
 
   async function refresh() {
     try {
@@ -30,7 +40,10 @@ function App() {
   }
 
   useEffect(() => {
-    refresh();
+    const splashTime = new Promise((resolve) =>
+      setTimeout(resolve, SPLASH_MIN_MS),
+    );
+    Promise.all([refresh(), splashTime]).then(() => setReady(true));
     const timer = setInterval(refresh, REFRESH_INTERVAL_MS);
     return () => clearInterval(timer);
   }, []);
@@ -64,22 +77,41 @@ function App() {
     await refresh();
   }
 
+  if (!ready) {
+    return <Splash />;
+  }
+
   return (
     <main className="container">
       <header className="toolbar">
-        <h1>Torrents</h1>
-        <button onClick={() => run(chooseTorrents)}>Add torrent</button>
+        <h1>
+          <img src={dandelionIcon} alt="" width={40} height={40} />
+          Dandelion
+        </h1>
+        <button
+          className="icon-button"
+          onClick={() => run(chooseTorrents)}
+          title="Add torrent"
+          aria-label="Add torrent"
+        >
+          <PlusIcon size={20} weight="bold" />
+        </button>
       </header>
       {error !== null && (
         <div className="error" role="alert">
+          <WarningCircleIcon size={24} />
           <span>{error}</span>
-          <button onClick={() => setError(null)}>Dismiss</button>
+          <button onClick={() => setError(null)}>
+            <XIcon />
+            Dismiss
+          </button>
         </div>
       )}
       {torrents.length === 0 ? (
-        <p className="empty">
-          No torrents yet. Add a .torrent file to start downloading.
-        </p>
+        <div className="empty">
+          <FileArrowDownIcon size={48} />
+          <p>No torrents yet. Add a .torrent file to start downloading.</p>
+        </div>
       ) : (
         <ul className="torrents">
           {torrents.map((torrent) => (

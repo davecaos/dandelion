@@ -701,6 +701,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "dandelion"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "librqbit",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+]
+
+[[package]]
 name = "darling"
 version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4561,20 +4575,6 @@ dependencies = [
  "webview2-com",
  "windows",
  "wry",
-]
-
-[[package]]
-name = "tauri-torrent"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "librqbit",
- "rusqlite",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
 ]
 
 [[package]]

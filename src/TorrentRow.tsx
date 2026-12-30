@@ -1,3 +1,12 @@
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ClockIcon,
+  PauseIcon,
+  PlayIcon,
+  TrashIcon,
+  UsersIcon,
+} from "@phosphor-icons/react";
 import type { Torrent, TorrentState } from "./api";
 import { formatBytes } from "./format";
 
@@ -34,15 +43,33 @@ function TorrentRow({ torrent, onPause, onResume, onRemove }: Props) {
           {torrent.name}
         </span>
         <div className="torrent-actions">
-          {active && <button onClick={onPause}>Pause</button>}
+          {active && (
+            <button
+              className="icon-button"
+              onClick={onPause}
+              title="Pause"
+              aria-label="Pause"
+            >
+              <PauseIcon size={18} />
+            </button>
+          )}
           {torrent.state === "paused" && (
-            <button onClick={onResume}>Resume</button>
+            <button
+              className="icon-button"
+              onClick={onResume}
+              title="Resume"
+              aria-label="Resume"
+            >
+              <PlayIcon size={18} />
+            </button>
           )}
           <button
+            className="icon-button"
             onClick={onRemove}
             title="Remove from the list. Downloaded files are kept."
+            aria-label="Remove"
           >
-            Remove
+            <TrashIcon size={18} />
           </button>
         </div>
       </div>
@@ -57,15 +84,25 @@ function TorrentRow({ torrent, onPause, onResume, onRemove }: Props) {
         </span>
         {active && (
           <>
-            <span>↓ {formatBytes(torrent.downloadSpeed)}/s</span>
-            <span>↑ {formatBytes(torrent.uploadSpeed)}/s</span>
+            <span title="Download speed">
+              <ArrowDownIcon />
+              {formatBytes(torrent.downloadSpeed)}/s
+            </span>
+            <span title="Upload speed">
+              <ArrowUpIcon />
+              {formatBytes(torrent.uploadSpeed)}/s
+            </span>
             <span>
+              <UsersIcon />
               {torrent.peers} {torrent.peers === 1 ? "peer" : "peers"}
             </span>
           </>
         )}
         {torrent.state === "downloading" && torrent.eta && (
-          <span>{torrent.eta} left</span>
+          <span>
+            <ClockIcon />
+            {torrent.eta} left
+          </span>
         )}
       </div>
       {torrent.error && (

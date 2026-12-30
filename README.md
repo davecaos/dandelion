@@ -1,4 +1,4 @@
-# Tauri Torrent
+# Dandelion
 
 A small desktop BitTorrent client built with Tauri 2, React and TypeScript. It is a prototype: you add `.torrent` files, they download side by side, and the list is still there the next time you open the app.
 

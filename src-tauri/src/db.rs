@@ -201,8 +201,7 @@ mod tests {
 
     #[test]
     fn keeps_torrents_after_reopening_the_database() {
-        let path =
-            std::env::temp_dir().join(format!("tauri-torrent-test-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("dandelion-test-{}.db", std::process::id()));
         Db::open(&path)
             .unwrap()
             .insert(&torrent("aaaa"), b"file")
