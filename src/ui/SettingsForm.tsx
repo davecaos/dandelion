@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import type { TorrentOptions, TorrentSettings } from "./api";
-import { formatBytes } from "./format";
+import type { TorrentOptions, TorrentSettings } from "../api";
+import { formatBytes } from "../format";
 
 const KIBIBYTE = 1024;
 const MIN_LIMIT_KIB = 16;

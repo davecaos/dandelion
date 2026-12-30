@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import lottie from "lottie-web/build/player/lottie_light";
-import animationData from "./assets/dandelion-loading.json";
+import animationData from "../assets/dandelion-loading.json";
 
 function Splash() {
   const container = useRef<HTMLDivElement>(null);

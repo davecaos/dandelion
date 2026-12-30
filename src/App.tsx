@@ -18,9 +18,10 @@ import {
 } from "./api";
 import type { Torrent, TorrentOptions } from "./api";
 import Dialog from "./components/Dialog";
-import SettingsForm from "./SettingsForm";
-import Splash from "./Splash";
-import TorrentList from "./TorrentList";
+import Header from "./components/Header";
+import SettingsForm from "./ui/SettingsForm";
+import Splash from "./ui/Splash";
+import TorrentList from "./ui/TorrentList";
 import dandelionIcon from "./assets/dandelion.svg";
 import "./App.css";
 
@@ -95,28 +96,28 @@ function App() {
   }
 
   return (
-    <main className="mx-auto max-w-236 px-8 py-6">
-      <header className="flex items-center justify-between">
-        <h1 className="flex items-center gap-1.5 text-2xl font-bold">
-          <img src={dandelionIcon} alt="" width={40} height={40} />
-          Dandelion
-        </h1>
-        <button
-          className="p-2"
-          onClick={() => run(chooseTorrents)}
-          title="Add torrent"
-          aria-label="Add torrent"
-        >
-          <PlusIcon size={20} weight="bold" />
-        </button>
-      </header>
+    <div className="flex h-screen flex-col">
+      <Header
+        icon={<img src={dandelionIcon} alt="" width={40} height={40} />}
+        title="Dandelion"
+        actions={
+          <button
+            className="p-2"
+            onClick={() => run(chooseTorrents)}
+            title="Add torrent"
+            aria-label="Add torrent"
+          >
+            <PlusIcon size={20} weight="bold" />
+          </button>
+        }
+      />
       {error !== null && (
         <div
-          className="mt-4 flex items-start gap-2 rounded-lg border border-danger px-3 py-2.5 wrap-anywhere whitespace-pre-line text-danger"
+          className="mx-8 mt-4 flex items-start gap-2 rounded-lg border border-danger px-3 py-2.5 wrap-anywhere whitespace-pre-line text-danger"
           role="alert"
         >
           <WarningCircleIcon className="shrink-0" size={24} />
-          <span>{error}</span>
+          <span className="max-h-32 overflow-y-auto">{error}</span>
           <button
             className="ml-auto shrink-0 px-3 py-1 text-sm"
             onClick={() => setError(null)}
@@ -126,21 +127,25 @@ function App() {
           </button>
         </div>
       )}
-      {torrents.length === 0 ? (
-        <div className="mt-16 text-center opacity-70">
-          <FileArrowDownIcon className="mx-auto" size={48} />
-          <p className="mt-4">No torrents yet. Add a .torrent file to start downloading.</p>
-        </div>
-      ) : (
-        <TorrentList
-          torrents={torrents}
-          onReveal={({ infoHash }) => run(() => revealTorrent(infoHash))}
-          onPause={({ infoHash }) => run(() => pauseTorrent(infoHash))}
-          onResume={({ infoHash }) => run(() => resumeTorrent(infoHash))}
-          onRemove={({ infoHash }) => run(() => removeTorrent(infoHash))}
-          onSettings={(torrent) => run(() => openSettings(torrent))}
-        />
-      )}
+      <main className="flex-1 overflow-y-auto px-8 py-4">
+        {torrents.length === 0 ? (
+          <div className="mt-16 text-center opacity-70">
+            <FileArrowDownIcon className="mx-auto" size={48} />
+            <p className="mt-4">
+              No torrents yet. Add a .torrent file to start downloading.
+            </p>
+          </div>
+        ) : (
+          <TorrentList
+            torrents={torrents}
+            onReveal={({ infoHash }) => run(() => revealTorrent(infoHash))}
+            onPause={({ infoHash }) => run(() => pauseTorrent(infoHash))}
+            onResume={({ infoHash }) => run(() => resumeTorrent(infoHash))}
+            onRemove={({ infoHash }) => run(() => removeTorrent(infoHash))}
+            onSettings={(torrent) => run(() => openSettings(torrent))}
+          />
+        )}
+      </main>
       {editing !== null && (
         <Dialog
           title="Settings"
@@ -159,7 +164,7 @@ function App() {
           />
         </Dialog>
       )}
-    </main>
+    </div>
   );
 }
 

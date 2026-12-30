@@ -5,12 +5,13 @@ This folder is the window you see: a React 19 app in TypeScript, styled with Tai
 ## How it fits together
 
 ```
-App.tsx                  state, errors, and what each action does
-├── Splash.tsx           loading animation
-├── TorrentList.tsx      one Row per torrent
+App.tsx                     state, errors, and what each action does
+├── ui/Splash.tsx           loading animation
+├── components/Header.tsx
+├── ui/TorrentList.tsx      one Row per torrent
 │   └── components/Row.tsx
 └── components/Dialog.tsx
-    └── SettingsForm.tsx speed limits and files of a torrent
+    └── ui/SettingsForm.tsx speed limits and files of a torrent
 ```
 
 | File          | What it is for                                                             |
@@ -20,6 +21,7 @@ App.tsx                  state, errors, and what each action does
 | `format.ts`   | Turns bytes into text such as `1.5 GiB`.                                   |
 | `App.css`     | Loads Tailwind, and sets the theme colors and the look of every button.    |
 | `components/` | Generic components, which know nothing about torrents.                     |
+| `ui/`         | The parts of this app, such as the torrent list and the loading animation. |
 | `assets/`     | The logo and the loading animation.                                        |
 
 Data goes one way:
@@ -28,14 +30,16 @@ Data goes one way:
 2. It passes the torrents down as props, along with callbacks such as `onPause`.
 3. A click runs a callback. `App` calls the matching function in `api.ts` through `run()`, which shows any error and then refreshes the list.
 
+The header stays in place and the list scrolls below it, so the window itself never scrolls. Rows take the full width of the window.
+
 There is no router and no state library. `useState` in `App` is enough for one screen.
 
 ## Adding a component
 
 First decide where it goes:
 
-- **`src/components/`** if it would make sense in an app that has nothing to do with torrents, like `Row` and `Dialog`. It must not import from `api.ts` or have "torrent" in its name, props or styles.
-- **`src/`** if it knows about torrents, like `TorrentList` and `SettingsForm`. Build it from the generic components when they fit.
+- **`src/components/`** if it would make sense in an app that has nothing to do with torrents, like `Header`, `Row` and `Dialog`. It must not import from `api.ts` or have "torrent" in its name, props or styles.
+- **`src/ui/`** if it only makes sense in Dandelion, like `TorrentList`, `SettingsForm` and `Splash`. Build it from the generic components when they fit.
 
 Extract a component when a second place needs it, or when a file is doing two jobs. Until then, keep the markup where it is used.
 
@@ -43,7 +47,7 @@ Then write it like the others:
 
 - One component per file, named like the file, as a function with a default export.
 - An `interface Props` above it. Name callbacks `onSomething`.
-- Pass content in as `children` or a `ReactNode` prop, as `Row` does with `icon` and `actions`, instead of adding a flag for each variant.
+- Pass content in as `children` or a `ReactNode` prop, as `Header` and `Row` do with `icon` and `actions`, instead of adding a flag for each variant.
 - Let `App` call Rust. Components receive data and callbacks as props.
 
 For example, `src/components/Badge.tsx`:
@@ -75,7 +79,7 @@ Style with [Tailwind](https://tailwindcss.com/docs) classes in the component. Th
 - Use the theme colors, such as `text-accent`, `border-danger` and `bg-page`. They change by themselves in dark mode, so they need no `dark:` variant.
 - To add a color, declare it in the `@theme` block of `App.css`, and give it a dark value in the `prefers-color-scheme: dark` block if it needs one.
 - A plain `<button>` already has the app's look. Add classes only for what differs, such as `p-2` for a button with only an icon.
-- Write class names in full. Tailwind finds them by reading the source, so `` `text-${state}` `` produces no CSS. Use a map from value to class, like `STATE_COLORS` in `TorrentList.tsx`.
+- Write class names in full. Tailwind finds them by reading the source, so `` `text-${state}` `` produces no CSS. Use a map from value to class, like `STATE_COLORS` in `ui/TorrentList.tsx`.
 - Check light and dark mode.
 
 ### Icons and accessibility

@@ -74,6 +74,7 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 - `src-tauri/src/torrents.rs`: the librqbit session and the Tauri commands the UI calls.
 - `src/`: the React UI. It asks for the list once a second. [Its README](src/README.md) explains how it is built and how to add components.
 - `src/components/`: the generic components, which know nothing about torrents.
+- `src/ui/`: the parts of this app, built from those components.
 
 ## Limitations
 

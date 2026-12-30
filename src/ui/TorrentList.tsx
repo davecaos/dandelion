@@ -17,9 +17,9 @@ import {
   UsersIcon,
 } from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
-import type { FileKind, Torrent, TorrentState } from "./api";
-import Row from "./components/Row";
-import { formatBytes } from "./format";
+import type { FileKind, Torrent, TorrentState } from "../api";
+import Row from "../components/Row";
+import { formatBytes } from "../format";
 
 const STATE_LABELS: Record<TorrentState, string> = {
   checking: "Checking files",
@@ -127,7 +127,7 @@ function TorrentList({
   onSettings,
 }: Props) {
   return (
-    <ul className="mt-4 space-y-3">
+    <ul className="space-y-3">
       {torrents.map((torrent) => {
         const KindIcon = KIND_ICONS[torrent.kind];
         return (
