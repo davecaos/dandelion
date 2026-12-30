@@ -12,7 +12,6 @@ use librqbit::{
     ListenerOptions, ManagedTorrent, Session, SessionOptions, TorrentStats, TorrentStatsState,
 };
 use serde::Serialize;
-use tauri::State;
 
 use crate::db::{Db, StoredTorrent};
 use crate::file_kind::FileKind;
@@ -166,7 +165,7 @@ impl AppState {
         })
     }
 
-    async fn add(&self, path: &str) -> anyhow::Result<()> {
+    pub async fn add(&self, path: &str) -> anyhow::Result<()> {
         let size = std::fs::metadata(path)
             .with_context(|| format!("reading {path}"))?
             .len();
@@ -209,7 +208,7 @@ impl AppState {
         Ok(())
     }
 
-    fn list(&self) -> anyhow::Result<Vec<TorrentView>> {
+    pub fn list(&self) -> anyhow::Result<Vec<TorrentView>> {
         let mut views = Vec::new();
         for stored in self.db.list()? {
             let (kind, stats) = match self.handle(&stored.info_hash)? {
@@ -231,7 +230,7 @@ impl AppState {
         Ok(views)
     }
 
-    async fn set_paused(&self, info_hash: &str, paused: bool) -> anyhow::Result<()> {
+    pub async fn set_paused(&self, info_hash: &str, paused: bool) -> anyhow::Result<()> {
         let handle = self.loaded_handle(info_hash)?;
         if paused {
             self.session.pause(&handle).await?;
@@ -241,7 +240,7 @@ impl AppState {
         self.db.set_paused(info_hash, paused)
     }
 
-    async fn remove(&self, info_hash: &str) -> anyhow::Result<()> {
+    pub async fn remove(&self, info_hash: &str) -> anyhow::Result<()> {
         if let Some(handle) = self.handle(info_hash)? {
             let delete_files = false;
             self.session
@@ -252,7 +251,7 @@ impl AppState {
     }
 
     /// The first file or folder of the torrent inside the folder it downloads to.
-    fn first_entry(&self, info_hash: &str) -> anyhow::Result<PathBuf> {
+    pub fn first_entry(&self, info_hash: &str) -> anyhow::Result<PathBuf> {
         let handle = self.loaded_handle(info_hash)?;
         let entry = handle.with_metadata(|metadata| {
             let file = metadata.file_infos.first()?;
@@ -262,7 +261,7 @@ impl AppState {
         Ok(handle.output_folder().join(entry))
     }
 
-    fn options(&self, info_hash: &str) -> anyhow::Result<TorrentOptions> {
+    pub fn options(&self, info_hash: &str) -> anyhow::Result<TorrentOptions> {
         let files = self.loaded_handle(info_hash)?.with_metadata(|metadata| {
             metadata
                 .file_infos
@@ -282,7 +281,7 @@ impl AppState {
         })
     }
 
-    async fn update_settings(
+    pub async fn update_settings(
         &self,
         info_hash: &str,
         settings: TorrentSettings,
@@ -350,65 +349,8 @@ async fn load(
     Ok(())
 }
 
-fn to_message(error: anyhow::Error) -> String {
+pub fn to_message(error: anyhow::Error) -> String {
     format!("{error:#}")
-}
-
-#[tauri::command]
-pub async fn add_torrent(path: String, state: State<'_, AppState>) -> Result<(), String> {
-    state.add(&path).await.map_err(to_message)
-}
-
-#[tauri::command]
-pub async fn list_torrents(state: State<'_, AppState>) -> Result<Vec<TorrentView>, String> {
-    state.list().map_err(to_message)
-}
-
-#[tauri::command]
-pub async fn pause_torrent(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
-    state.set_paused(&info_hash, true).await.map_err(to_message)
-}
-
-#[tauri::command]
-pub async fn resume_torrent(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
-    state
-        .set_paused(&info_hash, false)
-        .await
-        .map_err(to_message)
-}
-
-#[tauri::command]
-pub async fn remove_torrent(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
-    state.remove(&info_hash).await.map_err(to_message)
-}
-
-#[tauri::command]
-pub async fn reveal_torrent(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
-    let path = state.first_entry(&info_hash).map_err(to_message)?;
-    // Opening the path instead would run a torrent that is named like an app bundle.
-    tauri_plugin_opener::reveal_item_in_dir(&path)
-        .with_context(|| format!("showing {}", path.display()))
-        .map_err(to_message)
-}
-
-#[tauri::command]
-pub async fn torrent_options(
-    info_hash: String,
-    state: State<'_, AppState>,
-) -> Result<TorrentOptions, String> {
-    state.options(&info_hash).map_err(to_message)
-}
-
-#[tauri::command]
-pub async fn update_torrent_settings(
-    info_hash: String,
-    settings: TorrentSettings,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    state
-        .update_settings(&info_hash, settings)
-        .await
-        .map_err(to_message)
 }
 
 #[cfg(test)]

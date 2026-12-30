@@ -90,7 +90,7 @@ Style with [Tailwind](https://tailwindcss.com/docs) classes in the component. Th
 
 ## Calling something new in Rust
 
-1. Write the command in `src-tauri/src/torrents.rs` and register it in `src-tauri/src/lib.rs`.
+1. Write the command in Rust. [The backend README](../src-tauri/README.md#adding-a-command) has the steps.
 2. Add a typed function for it in `api.ts`. Tauri turns `infoHash` in TypeScript into `info_hash` in Rust.
 3. Call it from `App.tsx` inside `run()`, and pass it down as a callback.
 

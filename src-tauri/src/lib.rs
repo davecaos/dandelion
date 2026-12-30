@@ -1,3 +1,4 @@
+mod commands;
 mod db;
 mod file_kind;
 mod settings;
@@ -22,14 +23,14 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            torrents::add_torrent,
-            torrents::list_torrents,
-            torrents::pause_torrent,
-            torrents::resume_torrent,
-            torrents::remove_torrent,
-            torrents::reveal_torrent,
-            torrents::torrent_options,
-            torrents::update_torrent_settings
+            commands::add_torrent,
+            commands::list_torrents,
+            commands::pause_torrent,
+            commands::resume_torrent,
+            commands::remove_torrent,
+            commands::reveal_torrent,
+            commands::torrent_options,
+            commands::update_torrent_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

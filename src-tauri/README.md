@@ -5,15 +5,17 @@ This folder is the Rust half of the app. It downloads the torrents with [librqbi
 ## How it fits together
 
 ```
-React UI ── invoke ──▶ commands ──▶ AppState ──▶ librqbit Session   downloads
-                       (torrents.rs)         └─▶ Db (db.rs)         what to remember
+React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqbit Session   downloads
+                                       (torrents.rs)
+                                                └──▶ Db (db.rs)         what to remember
 ```
 
 | File                | What it is for                                                                       |
 | ------------------- | ------------------------------------------------------------------------------------ |
 | `src/main.rs`       | Calls `run()` in `lib.rs`.                                                           |
 | `src/lib.rs`        | Starts Tauri, creates `AppState` and registers the commands.                         |
-| `src/torrents.rs`   | `AppState`, everything done with a torrent, and the commands.                        |
+| `src/commands.rs`   | The commands the UI calls. Each one only calls `AppState`.                           |
+| `src/torrents.rs`   | `AppState` and everything done with a torrent.                                       |
 | `src/db.rs`         | The SQLite store. The only file with SQL.                                            |
 | `src/settings.rs`   | The settings of a torrent and the rules they must follow.                            |
 | `src/file_kind.rs`  | Tells the type of a file from its extension.                                         |
@@ -31,16 +33,16 @@ When the app starts, `AppState::new` reads the database and loads every torrent 
 
 ## Adding a command
 
-1. **Put the logic in a method of `AppState`** that returns `anyhow::Result`. Use `loaded_handle` to get a torrent:
+1. **Put the logic in a method of `AppState`**, in `torrents.rs`, that returns `anyhow::Result`. Use `loaded_handle` to get a torrent:
 
    ```rust
-   fn file_count(&self, info_hash: &str) -> anyhow::Result<usize> {
+   pub fn file_count(&self, info_hash: &str) -> anyhow::Result<usize> {
        self.loaded_handle(info_hash)?
            .with_metadata(|metadata| metadata.file_infos.len())
    }
    ```
 
-2. **Add a thin command** that only calls it and turns the error into text for the UI:
+2. **Add a thin command** in `commands.rs` that only calls it and turns the error into text for the UI:
 
    ```rust
    #[tauri::command]
