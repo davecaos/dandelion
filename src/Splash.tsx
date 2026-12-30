@@ -16,7 +16,12 @@ function Splash() {
   }, []);
 
   return (
-    <div className="splash" ref={container} role="status" aria-label="Loading" />
+    <div
+      className="fixed inset-0 bg-linear-to-b/srgb from-[#5b3f9e] to-[#ff8f6b]"
+      ref={container}
+      role="status"
+      aria-label="Loading"
+    />
   );
 }
 

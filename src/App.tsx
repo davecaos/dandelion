@@ -95,14 +95,14 @@ function App() {
   }
 
   return (
-    <main className="container">
-      <header className="toolbar">
-        <h1>
+    <main className="mx-auto max-w-236 px-8 py-6">
+      <header className="flex items-center justify-between">
+        <h1 className="flex items-center gap-1.5 text-2xl font-bold">
           <img src={dandelionIcon} alt="" width={40} height={40} />
           Dandelion
         </h1>
         <button
-          className="icon-button"
+          className="p-2"
           onClick={() => run(chooseTorrents)}
           title="Add torrent"
           aria-label="Add torrent"
@@ -111,19 +111,25 @@ function App() {
         </button>
       </header>
       {error !== null && (
-        <div className="error" role="alert">
-          <WarningCircleIcon size={24} />
+        <div
+          className="mt-4 flex items-start gap-2 rounded-lg border border-danger px-3 py-2.5 wrap-anywhere whitespace-pre-line text-danger"
+          role="alert"
+        >
+          <WarningCircleIcon className="shrink-0" size={24} />
           <span>{error}</span>
-          <button onClick={() => setError(null)}>
+          <button
+            className="ml-auto shrink-0 px-3 py-1 text-sm"
+            onClick={() => setError(null)}
+          >
             <XIcon />
             Dismiss
           </button>
         </div>
       )}
       {torrents.length === 0 ? (
-        <div className="empty">
-          <FileArrowDownIcon size={48} />
-          <p>No torrents yet. Add a .torrent file to start downloading.</p>
+        <div className="mt-16 text-center opacity-70">
+          <FileArrowDownIcon className="mx-auto" size={48} />
+          <p className="mt-4">No torrents yet. Add a .torrent file to start downloading.</p>
         </div>
       ) : (
         <TorrentList

@@ -1,327 +1,68 @@
-:root {
-  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 400;
+@import "tailwindcss";
 
-  color: #0f0f0f;
-  background-color: #f6f6f6;
-  color-scheme: light dark;
-  --accent: #396cd8;
-  --danger: #c0392b;
+@theme {
+  --font-sans: Inter, Avenir, Helvetica, Arial, sans-serif;
 
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  -webkit-text-size-adjust: 100%;
+  --color-page: #f6f6f6;
+  --color-ink: #0f0f0f;
+  --color-control: #ffffff;
+  --color-control-active: #e8e8e8;
+  --color-accent: #396cd8;
+  --color-danger: #c0392b;
+
+  --color-checking: #c9a227;
+  --color-seeding: #3fa45b;
+  --color-paused: #8e8e8e;
 }
 
-.splash {
-  position: fixed;
-  inset: 0;
-  background: linear-gradient(#5b3f9e, #ff8f6b);
-}
-
-.container {
-  margin: 0 auto;
-  max-width: 880px;
-  padding: 1rem 1.5rem;
-}
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-h1 {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  margin: 0;
-  font-size: 1.5rem;
-}
-
-.error {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
-  margin-top: 1rem;
-  padding: 0.6rem 0.8rem;
-  border: 1px solid var(--danger);
-  border-radius: 8px;
-  color: var(--danger);
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-}
-
-.error svg {
-  flex-shrink: 0;
-}
-
-.empty {
-  margin-top: 4rem;
-  text-align: center;
-  opacity: 0.7;
-}
-
-.torrents {
-  list-style: none;
-  margin: 1rem 0 0;
-  padding: 0;
-}
-
-.row {
-  position: relative;
-  margin-bottom: 0.75rem;
-}
-
-.torrent {
-  --bar: var(--accent);
-}
-
-.torrent-checking {
-  --bar: #c9a227;
-}
-
-.torrent-seeding {
-  --bar: #3fa45b;
-}
-
-.torrent-paused {
-  --bar: #8e8e8e;
-}
-
-.torrent-kind {
-  flex-shrink: 0;
-  color: var(--bar);
-}
-
-.row-content {
-  flex: 1;
-  min-width: 0;
-}
-
-.row-title {
-  display: block;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Lies over the row, and lets clicks between its buttons reach the row. */
-.row-actions {
-  position: absolute;
-  top: 50%;
-  right: 1rem;
-  display: flex;
-  gap: 0.25rem;
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-
-.row-actions button {
-  background-color: transparent;
-  box-shadow: none;
-  pointer-events: auto;
-}
-
-.row-actions button:hover {
-  border-color: transparent;
-  background-color: rgba(128, 128, 128, 0.25);
-}
-
-.error button {
-  flex-shrink: 0;
-  margin-left: auto;
-  padding: 0.3em 0.8em;
-  font-size: 0.85rem;
-}
-
-.torrent progress {
-  display: block;
-  width: 100%;
-  height: 8px;
-  margin: 0.5rem 0 0.25rem;
-  -webkit-appearance: none;
-  appearance: none;
-}
-
-.torrent progress::-webkit-progress-bar {
-  border-radius: 4px;
-  background-color: rgba(128, 128, 128, 0.25);
-}
-
-.torrent progress::-webkit-progress-value {
-  border-radius: 4px;
-  background-color: var(--bar);
-}
-
-.torrent-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 1rem;
-  font-size: 0.85rem;
-  opacity: 0.8;
-}
-
-.torrent-stats > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-
-.torrent-error-message {
-  display: block;
-  margin-top: 0.25rem;
-  font-size: 0.85rem;
-  color: var(--danger);
-  overflow-wrap: anywhere;
-}
-
-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4em;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
-  color: #0f0f0f;
-  background-color: #ffffff;
-  transition: border-color 0.25s;
-  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
-  cursor: pointer;
-  outline: none;
-}
-
-.icon-button {
-  padding: 0.5rem;
-}
-
-.row-main {
-  width: 100%;
-  gap: 0.9rem;
-  padding: 0.75rem 9.5rem 0.75rem 1rem;
-  font-weight: 400;
-  text-align: left;
-}
-
-.dialog {
-  width: min(480px, calc(100vw - 3rem));
-  box-sizing: border-box;
-  padding: 1.25rem 1.5rem;
-  border: none;
-  border-radius: 12px;
-  color: inherit;
-  background-color: #f6f6f6;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
-}
-
-.dialog::backdrop {
-  background-color: rgba(0, 0, 0, 0.4);
-}
-
-.dialog h2 {
-  margin: 0;
-  font-size: 1.15rem;
-}
-
-.dialog-subtitle {
-  margin: 0 0 1rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  opacity: 0.7;
-}
-
-.settings-limit {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.5rem;
-}
-
-.settings-limit input {
-  width: 7rem;
-  margin-left: auto;
-  padding: 0.35rem 0.5rem;
-  font: inherit;
-}
-
-.settings-hint {
-  margin: 0 0 1rem;
-  font-size: 0.85rem;
-  opacity: 0.7;
-}
-
-.settings-files {
-  max-height: 35vh;
-  margin: 0 0 1rem;
-  padding: 0.5rem 0.75rem;
-  overflow-y: auto;
-  border: 1px solid rgba(128, 128, 128, 0.4);
-  border-radius: 8px;
-}
-
-.settings-files label {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
-}
-
-.settings-path {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.settings-size {
-  flex-shrink: 0;
-  font-size: 0.85rem;
-  opacity: 0.7;
-}
-
-.settings-buttons {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem;
-}
-
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-button:hover {
-  border-color: var(--accent);
-}
-button:active {
-  border-color: var(--accent);
-  background-color: #e8e8e8;
-}
-
-@media (prefers-color-scheme: dark) {
+@layer base {
   :root {
-    color: #f6f6f6;
-    background-color: #2f2f2f;
-    --accent: #6c9bf0;
-    --danger: #ff8a80;
+    color: var(--color-ink);
+    background-color: var(--color-page);
+    color-scheme: light dark;
+
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
-  .dialog {
-    background-color: #2f2f2f;
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-page: #2f2f2f;
+      --color-ink: #f6f6f6;
+      --color-control: #0f0f0f98;
+      --color-control-active: #0f0f0f69;
+      --color-accent: #6c9bf0;
+      --color-danger: #ff8a80;
+    }
   }
 
   button {
-    color: #ffffff;
-    background-color: #0f0f0f98;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 0.6em 1.2em;
+    font-weight: 500;
+    line-height: normal;
+    color: var(--color-ink);
+    background-color: var(--color-control);
+    box-shadow: 0 2px 2px rgb(0 0 0 / 0.2);
+    transition: border-color 0.25s;
+    cursor: pointer;
+    outline: none;
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  button:hover {
+    border-color: var(--color-accent);
   }
   button:active {
-    background-color: #0f0f0f69;
+    border-color: var(--color-accent);
+    background-color: var(--color-control-active);
   }
 }

@@ -26,6 +26,7 @@ A small desktop BitTorrent client built with Tauri 2, React and TypeScript. It i
 | TypeScript        | 5.9                                                                            |
 | React             | 19                                                                             |
 | Vite              | 7                                                                              |
+| Tailwind CSS      | 4                                                                              |
 | BitTorrent engine | [librqbit](https://github.com/ikatson/rqbit) 9.1.0                             |
 | SQLite            | [rusqlite](https://github.com/rusqlite/rusqlite) 0.44 with the bundled SQLite |
 

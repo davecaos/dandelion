@@ -1,6 +1,6 @@
 # The Dandelion UI
 
-This folder is the window you see: a React 19 app in TypeScript, built with Vite. Torrents are downloaded by the Rust code in [`src-tauri/`](../src-tauri/), and the UI only shows their state and sends commands.
+This folder is the window you see: a React 19 app in TypeScript, styled with Tailwind CSS 4 and built with Vite. Torrents are downloaded by the Rust code in [`src-tauri/`](../src-tauri/), and the UI only shows their state and sends commands.
 
 ## How it fits together
 
@@ -18,7 +18,7 @@ App.tsx                  state, errors, and what each action does
 | `main.tsx`    | Mounts `App`.                                                              |
 | `api.ts`      | Every call to Rust, and the types of the data. No other file uses `invoke`. |
 | `format.ts`   | Turns bytes into text such as `1.5 GiB`.                                   |
-| `App.css`     | All the styles.                                                            |
+| `App.css`     | Loads Tailwind, and sets the theme colors and the look of every button.    |
 | `components/` | Generic components, which know nothing about torrents.                     |
 | `assets/`     | The logo and the loading animation.                                        |
 
@@ -58,7 +58,7 @@ interface Props {
 
 function Badge({ icon, label }: Props) {
   return (
-    <span className="badge">
+    <span className="inline-flex items-center gap-1 text-sm">
       {icon}
       {label}
     </span>
@@ -70,11 +70,13 @@ export default Badge;
 
 ### Styles
 
-The project uses plain CSS, not Tailwind or CSS modules. Add the rules to `App.css`.
+Style with [Tailwind](https://tailwindcss.com/docs) classes in the component. There is no `tailwind.config.js`: Tailwind 4 is configured in `App.css`.
 
-- Start class names with the component they belong to: `.row-title`, `.dialog-subtitle`, `.settings-hint`.
-- Use the `--accent` and `--danger` variables for those colors.
-- Check light and dark mode. Dark colors go in the `prefers-color-scheme: dark` block at the end of the file.
+- Use the theme colors, such as `text-accent`, `border-danger` and `bg-page`. They change by themselves in dark mode, so they need no `dark:` variant.
+- To add a color, declare it in the `@theme` block of `App.css`, and give it a dark value in the `prefers-color-scheme: dark` block if it needs one.
+- A plain `<button>` already has the app's look. Add classes only for what differs, such as `p-2` for a button with only an icon.
+- Write class names in full. Tailwind finds them by reading the source, so `` `text-${state}` `` produces no CSS. Use a map from value to class, like `STATE_COLORS` in `TorrentList.tsx`.
+- Check light and dark mode.
 
 ### Icons and accessibility
 

@@ -29,6 +29,14 @@ const STATE_LABELS: Record<TorrentState, string> = {
   error: "Error",
 };
 
+const STATE_COLORS: Record<TorrentState, string> = {
+  checking: "text-checking",
+  downloading: "text-accent",
+  seeding: "text-seeding",
+  paused: "text-paused",
+  error: "text-accent",
+};
+
 const KIND_ICONS: Record<FileKind, Icon> = {
   folder: FolderIcon,
   video: FileVideoIcon,
@@ -56,8 +64,12 @@ function TorrentProgress({ torrent }: { torrent: Torrent }) {
 
   return (
     <>
-      <progress value={percent} max={100} />
-      <span className="torrent-stats">
+      <progress
+        className={`mt-2 mb-1 block h-2 w-full appearance-none [&::-webkit-progress-bar]:rounded-sm [&::-webkit-progress-bar]:bg-neutral-500/25 [&::-webkit-progress-value]:rounded-sm [&::-webkit-progress-value]:bg-current ${STATE_COLORS[torrent.state]}`}
+        value={percent}
+        max={100}
+      />
+      <span className="flex flex-wrap gap-x-4 text-sm opacity-80 *:inline-flex *:items-center *:gap-1">
         <span>{STATE_LABELS[torrent.state]}</span>
         <span>{percent.toFixed(1)}%</span>
         <span>
@@ -89,7 +101,9 @@ function TorrentProgress({ torrent }: { torrent: Torrent }) {
         )}
       </span>
       {torrent.error && (
-        <span className="torrent-error-message">{torrent.error}</span>
+        <span className="mt-1 block text-sm wrap-anywhere text-danger">
+          {torrent.error}
+        </span>
       )}
     </>
   );
@@ -113,14 +127,18 @@ function TorrentList({
   onSettings,
 }: Props) {
   return (
-    <ul className="torrents">
+    <ul className="mt-4 space-y-3">
       {torrents.map((torrent) => {
         const KindIcon = KIND_ICONS[torrent.kind];
         return (
           <Row
             key={torrent.infoHash}
-            className={`torrent torrent-${torrent.state}`}
-            icon={<KindIcon className="torrent-kind" size={36} />}
+            icon={
+              <KindIcon
+                className={`shrink-0 ${STATE_COLORS[torrent.state]}`}
+                size={36}
+              />
+            }
             title={torrent.name}
             tooltip="Show in folder"
             onClick={() => onReveal(torrent)}
@@ -128,7 +146,7 @@ function TorrentList({
               <>
                 {isActive(torrent.state) && (
                   <button
-                    className="icon-button"
+                    className="p-2"
                     onClick={() => onPause(torrent)}
                     title="Pause"
                     aria-label="Pause"
@@ -138,7 +156,7 @@ function TorrentList({
                 )}
                 {torrent.state === "paused" && (
                   <button
-                    className="icon-button"
+                    className="p-2"
                     onClick={() => onResume(torrent)}
                     title="Resume"
                     aria-label="Resume"
@@ -147,7 +165,7 @@ function TorrentList({
                   </button>
                 )}
                 <button
-                  className="icon-button"
+                  className="p-2"
                   onClick={() => onRemove(torrent)}
                   title="Remove from the list. Downloaded files are kept."
                   aria-label="Remove"
@@ -155,7 +173,7 @@ function TorrentList({
                   <TrashIcon size={18} />
                 </button>
                 <button
-                  className="icon-button"
+                  className="p-2"
                   onClick={() => onSettings(torrent)}
                   title="Settings"
                   aria-label="Settings"

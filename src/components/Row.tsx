@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 
 interface Props {
-  className: string;
   icon: ReactNode;
   title: string;
   tooltip: string;
@@ -11,27 +10,26 @@ interface Props {
   children: ReactNode;
 }
 
-function Row({
-  className,
-  icon,
-  title,
-  tooltip,
-  onClick,
-  actions,
-  children,
-}: Props) {
+function Row({ icon, title, tooltip, onClick, actions, children }: Props) {
   return (
-    <li className={`row ${className}`}>
-      <button className="row-main" onClick={onClick} title={tooltip}>
+    <li className="relative">
+      <button
+        className="w-full gap-3.5 py-3 pr-38 pl-4 text-left font-normal"
+        onClick={onClick}
+        title={tooltip}
+      >
         {icon}
-        <span className="row-content">
-          <span className="row-title" title={title}>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium" title={title}>
             {title}
           </span>
           {children}
         </span>
       </button>
-      <div className="row-actions">{actions}</div>
+      {/* Lets clicks between its buttons reach the row. */}
+      <div className="pointer-events-none absolute top-1/2 right-4 flex -translate-y-1/2 gap-1 *:pointer-events-auto *:bg-transparent *:shadow-none *:hover:border-transparent *:hover:bg-neutral-500/25">
+        {actions}
+      </div>
     </li>
   );
 }
