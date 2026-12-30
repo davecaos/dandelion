@@ -21,9 +21,9 @@ tauri-build = { version = "=2.5.3", features = [] }
 tauri = { version = "=2.9.5", features = [] }
 tauri-plugin-dialog = "2.4.2"
 serde = { version = "1", features = ["derive"] }
-rusqlite = { version = "0.37.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint"] }
 anyhow = "1"
-librqbit = "8.1.1"
+librqbit = "9.1.0"
 
 [dev-dependencies]
 serde_json = "1"

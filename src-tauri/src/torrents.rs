@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::net::{Ipv4Addr, TcpListener};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -6,14 +8,15 @@ use std::sync::Arc;
 use anyhow::{bail, ensure, Context};
 use librqbit::dht::Id20;
 use librqbit::{
-    AddTorrent, AddTorrentOptions, AddTorrentResponse, ManagedTorrent, Session, SessionOptions,
-    TorrentStats, TorrentStatsState,
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListenerOptions,
+    ManagedTorrent, Session, SessionOptions, TorrentStats, TorrentStatsState,
 };
 use serde::Serialize;
 use tauri::State;
 
 use crate::db::{Db, StoredTorrent};
 
+const LISTEN_PORTS: Range<u16> = 4240..4260;
 const MAX_TORRENT_FILE_BYTES: u64 = 10 * 1024 * 1024;
 // librqbit reports speeds in MiB/s.
 const BYTES_PER_MEBIBYTE: f64 = 1024.0 * 1024.0;
@@ -38,7 +41,7 @@ pub struct TorrentView {
     progress_bytes: u64,
     download_speed: u64,
     upload_speed: u64,
-    peers: usize,
+    peers: u32,
     eta: Option<String>,
     error: Option<String>,
 }
@@ -74,7 +77,7 @@ impl TorrentView {
 
 fn torrent_state(stats: &TorrentStats) -> TorrentState {
     match stats.state {
-        TorrentStatsState::Initializing => TorrentState::Checking,
+        TorrentStatsState::Initializing { .. } => TorrentState::Checking,
         TorrentStatsState::Paused => TorrentState::Paused,
         TorrentStatsState::Live if stats.finished => TorrentState::Seeding,
         TorrentStatsState::Live => TorrentState::Downloading,
@@ -86,6 +89,10 @@ fn bytes_per_second(mebibytes_per_second: f64) -> u64 {
     (mebibytes_per_second * BYTES_PER_MEBIBYTE) as u64
 }
 
+fn first_free_port(mut ports: Range<u16>) -> Option<u16> {
+    ports.find(|&port| TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok())
+}
+
 pub struct AppState {
     session: Arc<Session>,
     db: Db,
@@ -95,12 +102,20 @@ pub struct AppState {
 impl AppState {
     pub async fn new(db_path: &Path, download_dir: PathBuf) -> anyhow::Result<Self> {
         let db = Db::open(db_path)?;
+        let port = first_free_port(LISTEN_PORTS)
+            .with_context(|| format!("no free TCP port in {LISTEN_PORTS:?}"))?;
         let session = Session::new_with_opts(
             download_dir,
             SessionOptions {
-                disable_dht_persistence: true,
-                listen_port_range: Some(4240..4260),
-                enable_upnp_port_forwarding: true,
+                dht: Some(DhtSessionConfig {
+                    persistence: None,
+                    ..Default::default()
+                }),
+                listen: Some(ListenerOptions {
+                    listen_addr: (Ipv4Addr::UNSPECIFIED, port).into(),
+                    enable_upnp_port_forwarding: true,
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
         )
@@ -283,7 +298,7 @@ mod tests {
     fn maps_session_states_to_the_states_shown_in_the_list() {
         let cases = [
             (
-                TorrentStatsState::Initializing,
+                TorrentStatsState::Initializing { paused: false },
                 false,
                 TorrentState::Checking,
             ),
@@ -296,6 +311,16 @@ mod tests {
         for (state, finished, expected) in cases {
             assert_eq!(torrent_state(&stats(state, finished)), expected);
         }
+    }
+
+    #[test]
+    fn skips_ports_that_are_in_use() {
+        let taken = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+
+        assert_eq!(first_free_port(port..port + 1), None);
+        drop(taken);
+        assert_eq!(first_free_port(port..port + 1), Some(port));
     }
 
     #[test]
