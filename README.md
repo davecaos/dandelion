@@ -62,6 +62,17 @@ npm run tauri build
 
 The bundles are written to `src-tauri/target/release/bundle/`.
 
+To build one macOS installer for both Apple silicon and Intel:
+
+```sh
+rustup target add x86_64-apple-darwin   # once
+npm run tauri build -- --target universal-apple-darwin
+```
+
+It is written to `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`.
+
+The macOS app is signed ad hoc, without an Apple Developer ID, and is not notarized. The first time someone opens a downloaded copy, macOS blocks it, and they have to allow it in System Settings > Privacy & Security.
+
 ## Where things are stored
 
 - The torrent list is `torrents.db` in the app data directory. On macOS that is `~/Library/Application Support/com.dandelion.desktop/torrents.db`.
