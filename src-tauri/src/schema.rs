@@ -1,0 +1,17 @@
+diesel::table! {
+    torrents (info_hash) {
+        info_hash -> Text,
+        name -> Text,
+        torrent_file -> Binary,
+        total_bytes -> BigInt,
+        paused -> Bool,
+        added_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    torrent_settings (info_hash) {
+        info_hash -> Text,
+        settings -> Text,
+    }
+}

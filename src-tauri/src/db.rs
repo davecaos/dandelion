@@ -1,115 +1,85 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use anyhow::{ensure, Context};
-use rusqlite::{params, Connection, OptionalExtension};
+use anyhow::{anyhow, ensure, Context};
+use diesel::connection::SimpleConnection;
+use diesel::dsl::sql;
+use diesel::migration::MigrationSource;
+use diesel::prelude::*;
+use diesel::sql_types::BigInt;
+use diesel::sqlite::Sqlite;
+use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
+use crate::schema::{torrent_settings, torrents};
 use crate::settings::TorrentSettings;
 
-#[derive(Debug, PartialEq)]
+const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
+
+#[derive(Debug, PartialEq, Queryable, Selectable)]
+#[diesel(table_name = torrents)]
 pub struct StoredTorrent {
     pub info_hash: String,
     pub name: String,
+    #[diesel(deserialize_as = i64)]
     pub total_bytes: u64,
     pub paused: bool,
 }
 
 pub struct Db {
-    conn: Mutex<Connection>,
+    conn: Mutex<SqliteConnection>,
 }
 
 impl Db {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
-        let conn = Connection::open(path)
-            .with_context(|| format!("opening database {}", path.display()))?;
-        conn.execute_batch(
-            "PRAGMA foreign_keys = ON;
-            CREATE TABLE IF NOT EXISTS torrents (
-                info_hash TEXT PRIMARY KEY NOT NULL,
-                name TEXT NOT NULL,
-                torrent_file BLOB NOT NULL,
-                total_bytes INTEGER NOT NULL,
-                paused INTEGER NOT NULL DEFAULT 0,
-                added_at INTEGER NOT NULL DEFAULT (unixepoch())
-            );
-            CREATE TABLE IF NOT EXISTS torrent_settings (
-                info_hash TEXT PRIMARY KEY NOT NULL
-                    REFERENCES torrents (info_hash) ON DELETE CASCADE,
-                settings TEXT NOT NULL
-            )",
-        )
-        .context("creating the tables")?;
         Ok(Self {
-            conn: Mutex::new(conn),
+            conn: Mutex::new(connect(path, MIGRATIONS)?),
         })
     }
 
     pub fn insert(&self, torrent: &StoredTorrent, torrent_file: &[u8]) -> anyhow::Result<()> {
-        self.conn()
-            .execute(
-                "INSERT INTO torrents (info_hash, name, torrent_file, total_bytes, paused)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    torrent.info_hash,
-                    torrent.name,
-                    torrent_file,
-                    torrent.total_bytes,
-                    torrent.paused
-                ],
-            )
+        diesel::insert_into(torrents::table)
+            .values((
+                torrents::info_hash.eq(&torrent.info_hash),
+                torrents::name.eq(&torrent.name),
+                torrents::torrent_file.eq(torrent_file),
+                torrents::total_bytes.eq(i64::try_from(torrent.total_bytes)?),
+                torrents::paused.eq(torrent.paused),
+            ))
+            .execute(&mut *self.conn())
             .with_context(|| format!("saving torrent {}", torrent.info_hash))?;
         Ok(())
     }
 
     pub fn list(&self) -> anyhow::Result<Vec<StoredTorrent>> {
-        let conn = self.conn();
-        let mut statement = conn.prepare(
-            "SELECT info_hash, name, total_bytes, paused FROM torrents ORDER BY added_at, rowid",
-        )?;
-        let torrents = statement
-            .query_map([], |row| {
-                Ok(StoredTorrent {
-                    info_hash: row.get(0)?,
-                    name: row.get(1)?,
-                    total_bytes: row.get(2)?,
-                    paused: row.get(3)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .context("reading the torrents table")?;
-        Ok(torrents)
+        torrents::table
+            .select(StoredTorrent::as_select())
+            .order((torrents::added_at, sql::<BigInt>("rowid")))
+            .load(&mut *self.conn())
+            .context("reading the torrents table")
     }
 
     pub fn torrent_file(&self, info_hash: &str) -> anyhow::Result<Vec<u8>> {
-        self.conn()
-            .query_row(
-                "SELECT torrent_file FROM torrents WHERE info_hash = ?1",
-                [info_hash],
-                |row| row.get(0),
-            )
+        torrents::table
+            .find(info_hash)
+            .select(torrents::torrent_file)
+            .first(&mut *self.conn())
             .with_context(|| format!("reading the torrent file of {info_hash}"))
     }
 
     pub fn set_paused(&self, info_hash: &str, paused: bool) -> anyhow::Result<()> {
-        let updated = self
-            .conn()
-            .execute(
-                "UPDATE torrents SET paused = ?1 WHERE info_hash = ?2",
-                params![paused, info_hash],
-            )
+        let updated = diesel::update(torrents::table.find(info_hash))
+            .set(torrents::paused.eq(paused))
+            .execute(&mut *self.conn())
             .with_context(|| format!("updating torrent {info_hash}"))?;
         ensure!(updated == 1, "torrent {info_hash} is not in the database");
         Ok(())
     }
 
     pub fn settings(&self, info_hash: &str) -> anyhow::Result<TorrentSettings> {
-        let json: Option<String> = self
-            .conn()
-            .query_row(
-                "SELECT settings FROM torrent_settings WHERE info_hash = ?1",
-                [info_hash],
-                |row| row.get(0),
-            )
+        let json: Option<String> = torrent_settings::table
+            .find(info_hash)
+            .select(torrent_settings::settings)
+            .first(&mut *self.conn())
             .optional()
             .with_context(|| format!("reading the settings of {info_hash}"))?;
         match json {
@@ -120,33 +90,60 @@ impl Db {
     }
 
     pub fn set_settings(&self, info_hash: &str, settings: &TorrentSettings) -> anyhow::Result<()> {
-        self.conn()
-            .execute(
-                "INSERT INTO torrent_settings (info_hash, settings) VALUES (?1, ?2)
-                 ON CONFLICT (info_hash) DO UPDATE SET settings = excluded.settings",
-                params![info_hash, serde_json::to_string(settings)?],
-            )
+        let json = serde_json::to_string(settings)?;
+        diesel::insert_into(torrent_settings::table)
+            .values((
+                torrent_settings::info_hash.eq(info_hash),
+                torrent_settings::settings.eq(&json),
+            ))
+            .on_conflict(torrent_settings::info_hash)
+            .do_update()
+            .set(torrent_settings::settings.eq(&json))
+            .execute(&mut *self.conn())
             .with_context(|| format!("saving the settings of {info_hash}"))?;
         Ok(())
     }
 
     pub fn delete(&self, info_hash: &str) -> anyhow::Result<()> {
-        let deleted = self
-            .conn()
-            .execute("DELETE FROM torrents WHERE info_hash = ?1", [info_hash])
+        let deleted = diesel::delete(torrents::table.find(info_hash))
+            .execute(&mut *self.conn())
             .with_context(|| format!("deleting torrent {info_hash}"))?;
         ensure!(deleted == 1, "torrent {info_hash} is not in the database");
         Ok(())
     }
 
-    fn conn(&self) -> MutexGuard<'_, Connection> {
+    fn conn(&self) -> MutexGuard<'_, SqliteConnection> {
         self.conn.lock().expect("database mutex poisoned")
     }
+}
+
+fn connect(
+    path: &Path,
+    migrations: impl MigrationSource<Sqlite>,
+) -> anyhow::Result<SqliteConnection> {
+    let opening = || format!("opening database {}", path.display());
+    let url = path
+        .to_str()
+        .context("the path is not valid UTF-8")
+        .with_context(opening)?;
+    let mut conn = SqliteConnection::establish(url).with_context(opening)?;
+    // With foreign keys on, a migration that rebuilds `torrents` would delete every setting.
+    conn.batch_execute("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = OFF;")
+        .with_context(opening)?;
+    conn.run_pending_migrations(migrations)
+        .map_err(|error| anyhow!(error))
+        .with_context(|| format!("updating database {}", path.display()))?;
+    conn.batch_execute("PRAGMA foreign_keys = ON;")
+        .with_context(opening)?;
+    Ok(conn)
 }
 
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
+    use std::path::PathBuf;
+
+    use diesel_migrations::FileBasedMigrations;
 
     use super::*;
 
@@ -274,17 +271,137 @@ mod tests {
         assert_eq!(db.list().unwrap(), [torrent("aaaa")]);
     }
 
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(test: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("dandelion-db-{test}-{}", std::process::id()));
+            std::fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn db_path(&self) -> PathBuf {
+            self.0.join("torrents.db")
+        }
+
+        /// A migration that a later version of the app could have.
+        fn migration(&self, sql: &str) -> FileBasedMigrations {
+            let migrations = self.0.join("migrations");
+            let migration = migrations.join("2999-01-01-000000_later");
+            std::fs::create_dir_all(&migration).unwrap();
+            std::fs::write(migration.join("up.sql"), sql).unwrap();
+            FileBasedMigrations::from_path(migrations).unwrap()
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn some_settings() -> TorrentSettings {
+        TorrentSettings {
+            only_files: Some(vec![1]),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn keeps_torrents_after_reopening_the_database() {
-        let path = std::env::temp_dir().join(format!("dandelion-test-{}.db", std::process::id()));
-        Db::open(&path)
+        let dir = TempDir::new("reopen");
+        Db::open(&dir.db_path())
             .unwrap()
             .insert(&torrent("aaaa"), b"file")
             .unwrap();
 
-        let reopened = Db::open(&path).unwrap().list().unwrap();
-        std::fs::remove_file(&path).unwrap();
+        let reopened = Db::open(&dir.db_path()).unwrap();
 
-        assert_eq!(reopened, [torrent("aaaa")]);
+        assert_eq!(reopened.list().unwrap(), [torrent("aaaa")]);
+    }
+
+    #[test]
+    fn opens_a_database_made_before_the_app_had_migrations() {
+        let dir = TempDir::new("legacy");
+        SqliteConnection::establish(dir.db_path().to_str().unwrap())
+            .unwrap()
+            .batch_execute(
+                r#"CREATE TABLE torrents (
+                    info_hash TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL,
+                    torrent_file BLOB NOT NULL,
+                    total_bytes INTEGER NOT NULL,
+                    paused INTEGER NOT NULL DEFAULT 0,
+                    added_at INTEGER NOT NULL DEFAULT (unixepoch())
+                );
+                CREATE TABLE torrent_settings (
+                    info_hash TEXT PRIMARY KEY NOT NULL
+                        REFERENCES torrents (info_hash) ON DELETE CASCADE,
+                    settings TEXT NOT NULL
+                );
+                INSERT INTO torrents (info_hash, name, torrent_file, total_bytes, paused)
+                    VALUES ('aaaa', 'aaaa.iso', x'66696c65', 4096, 1);
+                INSERT INTO torrent_settings
+                    VALUES ('aaaa', '{"downloadLimit":null,"uploadLimit":null,"onlyFiles":[1]}');"#,
+            )
+            .unwrap();
+
+        let db = Db::open(&dir.db_path()).unwrap();
+
+        let paused = StoredTorrent {
+            paused: true,
+            ..torrent("aaaa")
+        };
+        assert_eq!(db.list().unwrap(), [paused]);
+        assert_eq!(db.torrent_file("aaaa").unwrap(), b"file");
+        assert_eq!(db.settings("aaaa").unwrap(), some_settings());
+        assert!(!db.conn().has_pending_migration(MIGRATIONS).unwrap());
+    }
+
+    #[test]
+    fn keeps_the_settings_when_a_migration_rebuilds_the_torrents_table() {
+        let dir = TempDir::new("rebuild");
+        let db = Db::open(&dir.db_path()).unwrap();
+        db.insert(&torrent("aaaa"), b"file").unwrap();
+        db.set_settings("aaaa", &some_settings()).unwrap();
+        drop(db);
+        let rebuild = dir.migration(
+            "CREATE TABLE new_torrents (
+                info_hash TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                torrent_file BLOB NOT NULL,
+                total_bytes INTEGER NOT NULL,
+                paused INTEGER NOT NULL DEFAULT 0,
+                added_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                folder TEXT
+            );
+            INSERT INTO new_torrents SELECT *, NULL FROM torrents;
+            DROP TABLE torrents;
+            ALTER TABLE new_torrents RENAME TO torrents;",
+        );
+
+        connect(&dir.db_path(), rebuild).unwrap();
+
+        let db = Db::open(&dir.db_path()).unwrap();
+        assert_eq!(db.list().unwrap(), [torrent("aaaa")]);
+        assert_eq!(db.settings("aaaa").unwrap(), some_settings());
+        db.delete("aaaa").unwrap();
+        assert_eq!(db.settings("aaaa").unwrap(), TorrentSettings::default());
+    }
+
+    #[test]
+    fn undoes_a_migration_that_fails_halfway() {
+        let dir = TempDir::new("failure");
+        Db::open(&dir.db_path())
+            .unwrap()
+            .insert(&torrent("aaaa"), b"file")
+            .unwrap();
+        let broken = dir.migration("DELETE FROM torrents; ALTER TABLE missing ADD COLUMN x TEXT;");
+
+        assert!(connect(&dir.db_path(), broken).is_err());
+
+        let db = Db::open(&dir.db_path()).unwrap();
+        assert_eq!(db.list().unwrap(), [torrent("aaaa")]);
     }
 }

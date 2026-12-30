@@ -1,6 +1,7 @@
 mod commands;
 mod db;
 mod file_kind;
+mod schema;
 mod settings;
 mod torrents;
 

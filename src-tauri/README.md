@@ -16,7 +16,9 @@ React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqb
 | `src/lib.rs`        | Starts Tauri, creates `AppState` and registers the commands.                         |
 | `src/commands.rs`   | The commands the UI calls. Each one only calls `AppState`.                           |
 | `src/torrents.rs`   | `AppState` and everything done with a torrent.                                       |
-| `src/db.rs`         | The SQLite store. The only file with SQL.                                            |
+| `src/db.rs`         | The SQLite store, with [Diesel](https://diesel.rs). The only file with queries.      |
+| `src/schema.rs`     | The tables and columns, as Diesel sees them.                                         |
+| `migrations/`       | The SQL that creates and changes the tables.                                         |
 | `src/settings.rs`   | The settings of a torrent and the rules they must follow.                            |
 | `src/file_kind.rs`  | Tells the type of a file from its extension.                                         |
 | `tauri.conf.json`   | App name, window size, icons and build commands.                                     |
@@ -69,10 +71,21 @@ The app's own commands need no entry in `capabilities/`. A plugin function calle
 
 ### Changing what is stored
 
-The tables are created with `CREATE TABLE IF NOT EXISTS`, and there are no migrations. A new column added there does **not** reach the databases people already have.
-
 - For a new setting of a torrent, add an `Option` field to `TorrentSettings`. Settings are stored as JSON, and rows saved before the field existed read as `None`.
-- For anything else, use a new table, or write the migration.
+- For anything else, write a migration. They are built into the app, and `Db::open` applies the missing ones in order.
+
+To add a column, for example:
+
+1. Create `migrations/<date>-<time>_<name>/up.sql`, such as `migrations/2027-01-15-000000_add_folder/up.sql`:
+
+   ```sql
+   ALTER TABLE torrents ADD COLUMN folder TEXT;
+   ```
+
+2. Add the column to `src/schema.rs`: `folder -> Nullable<Text>`.
+3. Use it in `db.rs`. A query with a wrong column or type does not compile.
+
+Never edit or delete a migration that has been released, because databases that already applied it will not run it again. Each one runs in a transaction, so one that fails leaves the database as it was, and the app does not start.
 
 ### librqbit details to know
 

@@ -28,7 +28,7 @@ A small desktop BitTorrent client built with Tauri 2, React and TypeScript. It i
 | Vite              | 7                                                                              |
 | Tailwind CSS      | 4                                                                              |
 | BitTorrent engine | [librqbit](https://github.com/ikatson/rqbit) 9.1.0                             |
-| SQLite            | [rusqlite](https://github.com/rusqlite/rusqlite) 0.44 with the bundled SQLite |
+| SQLite            | [Diesel](https://diesel.rs) 2.4 with the bundled SQLite                        |
 
 ## Requirements
 
@@ -74,6 +74,7 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 - `src-tauri/`: the Rust backend. [Its README](src-tauri/README.md) explains how it is built and how to add commands.
 - `src-tauri/src/commands.rs`: the Tauri commands the UI calls.
 - `src-tauri/src/db.rs`: the SQLite store.
+- `src-tauri/migrations/`: the changes to the database, applied when the app starts.
 - `src-tauri/src/file_kind.rs`: the type of a file, from its extension.
 - `src-tauri/src/settings.rs`: the settings of a torrent and their limits.
 - `src-tauri/src/torrents.rs`: the librqbit session and everything done with a torrent.
