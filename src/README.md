@@ -1,0 +1,100 @@
+# The Dandelion UI
+
+This folder is the window you see: a React 19 app in TypeScript, built with Vite. Torrents are downloaded by the Rust code in [`src-tauri/`](../src-tauri/), and the UI only shows their state and sends commands.
+
+## How it fits together
+
+```
+App.tsx                  state, errors, and what each action does
+├── Splash.tsx           loading animation
+├── TorrentList.tsx      one Row per torrent
+│   └── components/Row.tsx
+└── components/Dialog.tsx
+    └── SettingsForm.tsx speed limits and files of a torrent
+```
+
+| File          | What it is for                                                             |
+| ------------- | -------------------------------------------------------------------------- |
+| `main.tsx`    | Mounts `App`.                                                              |
+| `api.ts`      | Every call to Rust, and the types of the data. No other file uses `invoke`. |
+| `format.ts`   | Turns bytes into text such as `1.5 GiB`.                                   |
+| `App.css`     | All the styles.                                                            |
+| `components/` | Generic components, which know nothing about torrents.                     |
+| `assets/`     | The logo and the loading animation.                                        |
+
+Data goes one way:
+
+1. `App` asks Rust for the list once a second and keeps it in state.
+2. It passes the torrents down as props, along with callbacks such as `onPause`.
+3. A click runs a callback. `App` calls the matching function in `api.ts` through `run()`, which shows any error and then refreshes the list.
+
+There is no router and no state library. `useState` in `App` is enough for one screen.
+
+## Adding a component
+
+First decide where it goes:
+
+- **`src/components/`** if it would make sense in an app that has nothing to do with torrents, like `Row` and `Dialog`. It must not import from `api.ts` or have "torrent" in its name, props or styles.
+- **`src/`** if it knows about torrents, like `TorrentList` and `SettingsForm`. Build it from the generic components when they fit.
+
+Extract a component when a second place needs it, or when a file is doing two jobs. Until then, keep the markup where it is used.
+
+Then write it like the others:
+
+- One component per file, named like the file, as a function with a default export.
+- An `interface Props` above it. Name callbacks `onSomething`.
+- Pass content in as `children` or a `ReactNode` prop, as `Row` does with `icon` and `actions`, instead of adding a flag for each variant.
+- Let `App` call Rust. Components receive data and callbacks as props.
+
+For example, `src/components/Badge.tsx`:
+
+```tsx
+import type { ReactNode } from "react";
+
+interface Props {
+  icon: ReactNode;
+  label: string;
+}
+
+function Badge({ icon, label }: Props) {
+  return (
+    <span className="badge">
+      {icon}
+      {label}
+    </span>
+  );
+}
+
+export default Badge;
+```
+
+### Styles
+
+The project uses plain CSS, not Tailwind or CSS modules. Add the rules to `App.css`.
+
+- Start class names with the component they belong to: `.row-title`, `.dialog-subtitle`, `.settings-hint`.
+- Use the `--accent` and `--danger` variables for those colors.
+- Check light and dark mode. Dark colors go in the `prefers-color-scheme: dark` block at the end of the file.
+
+### Icons and accessibility
+
+- Icons come from [Phosphor](https://phosphoricons.com), imported from `@phosphor-icons/react` with the `Icon` suffix: `TrashIcon`.
+- Use a real `<button>` for anything that can be clicked, and never put one button inside another. `Row` shows how to lay buttons over a clickable area.
+- A button with only an icon needs a `title` and an `aria-label`.
+
+## Calling something new in Rust
+
+1. Write the command in `src-tauri/src/torrents.rs` and register it in `src-tauri/src/lib.rs`.
+2. Add a typed function for it in `api.ts`. Tauri turns `infoHash` in TypeScript into `info_hash` in Rust.
+3. Call it from `App.tsx` inside `run()`, and pass it down as a callback.
+
+## Checking your changes
+
+From the root of the project:
+
+```sh
+npm run tauri dev   # the app, reloading as you edit
+npm run build       # type check and production build
+```
+
+TypeScript runs in strict mode and fails on unused variables. The UI has no automated tests yet, so try your change in the app, in light and dark mode and in a narrow window.

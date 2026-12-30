@@ -66,11 +66,13 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 
 ## Code layout
 
+- `src-tauri/`: the Rust backend. [Its README](src-tauri/README.md) explains how it is built and how to add commands.
 - `src-tauri/src/db.rs`: the SQLite store.
 - `src-tauri/src/file_kind.rs`: the type of a file, from its extension.
 - `src-tauri/src/settings.rs`: the settings of a torrent and their limits.
 - `src-tauri/src/torrents.rs`: the librqbit session and the Tauri commands the UI calls.
-- `src/`: the React UI. It asks for the list once a second.
+- `src/`: the React UI. It asks for the list once a second. [Its README](src/README.md) explains how it is built and how to add components.
+- `src/components/`: the generic components, which know nothing about torrents.
 
 ## Limitations
 
