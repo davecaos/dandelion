@@ -10,6 +10,17 @@ A small desktop BitTorrent client built with Tauri 2, React and TypeScript. It i
   <img src="docs/screenshot.png" width="800" alt="Dandelion in light mode, downloading a folder, a movie, an album and other torrents at the same time">
 </p>
 
+## Install
+
+On macOS, with Apple silicon or Intel:
+
+1. Download the `.dmg` from the [latest release](https://github.com/davecaos/dandelion/releases/latest).
+2. Open it and drag Dandelion to Applications.
+3. Open Dandelion. macOS blocks it the first time, because the app is not notarized by Apple.
+4. Go to System Settings > Privacy & Security, find the message about Dandelion and choose Open Anyway.
+
+There are no installers for Windows or Linux yet, but you can [build the app](#build) yourself.
+
 ## Features
 
 - Add one or more `.torrent` files from a file dialog.
@@ -75,7 +86,7 @@ npm run tauri build -- --target universal-apple-darwin
 
 It is written to `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`.
 
-The macOS app is signed ad hoc, without an Apple Developer ID, and is not notarized. The first time someone opens a downloaded copy, macOS blocks it, and they have to allow it in System Settings > Privacy & Security.
+The macOS app is signed ad hoc, without an Apple Developer ID, and is not notarized, so people have to allow it the first time, as explained in [Install](#install).
 
 ## Where things are stored
 
