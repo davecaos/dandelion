@@ -21,8 +21,8 @@ A small desktop BitTorrent client built with Tauri 2, React and TypeScript. It i
 
 | Part              | Version                                                                        |
 | ----------------- | ------------------------------------------------------------------------------ |
-| Tauri             | 2.9.5                                                                          |
-| Rust              | 1.92.0, pinned in `rust-toolchain.toml`                                        |
+| Tauri             | 2.13.1                                                                         |
+| Rust              | 1.94.1, pinned in `rust-toolchain.toml`                                        |
 | TypeScript        | 5.9                                                                            |
 | React             | 19                                                                             |
 | Vite              | 7                                                                              |
