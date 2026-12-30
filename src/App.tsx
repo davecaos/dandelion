@@ -17,9 +17,10 @@ import {
   updateTorrentSettings,
 } from "./api";
 import type { Torrent, TorrentOptions } from "./api";
+import Dialog from "./components/Dialog";
+import SettingsForm from "./SettingsForm";
 import Splash from "./Splash";
-import TorrentRow from "./TorrentRow";
-import TorrentSettingsDialog from "./TorrentSettingsDialog";
+import TorrentList from "./TorrentList";
 import dandelionIcon from "./assets/dandelion.svg";
 import "./App.css";
 
@@ -125,30 +126,32 @@ function App() {
           <p>No torrents yet. Add a .torrent file to start downloading.</p>
         </div>
       ) : (
-        <ul className="torrents">
-          {torrents.map((torrent) => (
-            <TorrentRow
-              key={torrent.infoHash}
-              torrent={torrent}
-              onReveal={() => run(() => revealTorrent(torrent.infoHash))}
-              onPause={() => run(() => pauseTorrent(torrent.infoHash))}
-              onResume={() => run(() => resumeTorrent(torrent.infoHash))}
-              onRemove={() => run(() => removeTorrent(torrent.infoHash))}
-              onSettings={() => run(() => openSettings(torrent))}
-            />
-          ))}
-        </ul>
+        <TorrentList
+          torrents={torrents}
+          onReveal={({ infoHash }) => run(() => revealTorrent(infoHash))}
+          onPause={({ infoHash }) => run(() => pauseTorrent(infoHash))}
+          onResume={({ infoHash }) => run(() => resumeTorrent(infoHash))}
+          onRemove={({ infoHash }) => run(() => removeTorrent(infoHash))}
+          onSettings={(torrent) => run(() => openSettings(torrent))}
+        />
       )}
       {editing !== null && (
-        <TorrentSettingsDialog
-          name={editing.torrent.name}
-          options={editing.options}
+        <Dialog
+          title="Settings"
+          subtitle={editing.torrent.name}
           onClose={() => setEditing(null)}
-          onSave={(settings) => {
-            setEditing(null);
-            run(() => updateTorrentSettings(editing.torrent.infoHash, settings));
-          }}
-        />
+        >
+          <SettingsForm
+            options={editing.options}
+            onCancel={() => setEditing(null)}
+            onSave={(settings) => {
+              setEditing(null);
+              run(() =>
+                updateTorrentSettings(editing.torrent.infoHash, settings),
+              );
+            }}
+          />
+        </Dialog>
       )}
     </main>
   );

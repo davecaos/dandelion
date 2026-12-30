@@ -72,10 +72,13 @@ h1 {
   padding: 0;
 }
 
-.torrent {
-  --bar: var(--accent);
+.row {
   position: relative;
   margin-bottom: 0.75rem;
+}
+
+.torrent {
+  --bar: var(--accent);
 }
 
 .torrent-checking {
@@ -95,12 +98,12 @@ h1 {
   color: var(--bar);
 }
 
-.torrent-details {
+.row-content {
   flex: 1;
   min-width: 0;
 }
 
-.torrent-name {
+.row-title {
   display: block;
   font-weight: 500;
   overflow: hidden;
@@ -108,8 +111,8 @@ h1 {
   white-space: nowrap;
 }
 
-/* Lies over the card, and lets clicks between its buttons reach the card. */
-.torrent-actions {
+/* Lies over the row, and lets clicks between its buttons reach the row. */
+.row-actions {
   position: absolute;
   top: 50%;
   right: 1rem;
@@ -119,13 +122,13 @@ h1 {
   pointer-events: none;
 }
 
-.torrent-actions button {
+.row-actions button {
   background-color: transparent;
   box-shadow: none;
   pointer-events: auto;
 }
 
-.torrent-actions button:hover {
+.row-actions button:hover {
   border-color: transparent;
   background-color: rgba(128, 128, 128, 0.25);
 }
@@ -200,7 +203,7 @@ button {
   padding: 0.5rem;
 }
 
-.torrent-reveal {
+.row-main {
   width: 100%;
   gap: 0.9rem;
   padding: 0.75rem 9.5rem 0.75rem 1rem;
@@ -208,7 +211,7 @@ button {
   text-align: left;
 }
 
-.settings {
+.dialog {
   width: min(480px, calc(100vw - 3rem));
   box-sizing: border-box;
   padding: 1.25rem 1.5rem;
@@ -219,16 +222,16 @@ button {
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
 }
 
-.settings::backdrop {
+.dialog::backdrop {
   background-color: rgba(0, 0, 0, 0.4);
 }
 
-.settings h2 {
+.dialog h2 {
   margin: 0;
   font-size: 1.15rem;
 }
 
-.settings-name {
+.dialog-subtitle {
   margin: 0 0 1rem;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -310,7 +313,7 @@ button:active {
     --danger: #ff8a80;
   }
 
-  .settings {
+  .dialog {
     background-color: #2f2f2f;
   }
 
