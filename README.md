@@ -1,4 +1,8 @@
-# Dandelion
+<p align="center">
+  <img src="docs/dandelion-animated.svg" width="240" alt="Dandelion logo: a dandelion losing its seeds in the wind">
+</p>
+
+<h1 align="center">Dandelion</h1>
 
 A small desktop BitTorrent client built with Tauri 2, React and TypeScript. It is a prototype: you add `.torrent` files, they download side by side, and the list is still there the next time you open the app.
 
