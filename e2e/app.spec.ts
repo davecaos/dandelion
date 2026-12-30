@@ -23,7 +23,7 @@ test("adds the chosen torrents and reports the ones that fail", async ({
   await expect(alert).toBeHidden();
 });
 
-test("pauses, resumes and removes a torrent without opening its folder", async ({
+test("pauses and resumes a torrent without opening its folder", async ({
   page,
 }) => {
   await openApp(page, { torrents: [torrent("one"), torrent("two")] });
@@ -33,15 +33,50 @@ test("pauses, resumes and removes a torrent without opening its folder", async (
   await expect(row).toContainText("Paused");
   await row.getByRole("button", { name: "Resume" }).click();
   await expect(row).toContainText("Downloading");
-  await row.getByRole("button", { name: "Remove" }).click();
-  await expect(row).toBeHidden();
 
-  await expect(page.getByRole("listitem")).toHaveText(/one/);
   expect(await calls(page)).toEqual([
     ["pause_torrent", { infoHash: "two" }],
     ["resume_torrent", { infoHash: "two" }],
-    ["remove_torrent", { infoHash: "two" }],
   ]);
+});
+
+for (const { choice, deleteFiles } of [
+  { choice: "Only the torrent", deleteFiles: false },
+  { choice: "Torrent and files", deleteFiles: true },
+]) {
+  test(`removes a torrent after choosing "${choice}"`, async ({ page }) => {
+    await openApp(page, { torrents: [torrent("one"), torrent("two")] });
+    const row = page.getByRole("listitem").filter({ hasText: "two" });
+    const dialog = page.getByRole("dialog", { name: "Remove torrent" });
+
+    await row.getByRole("button", { name: "Remove" }).click();
+    await expect(dialog).toContainText("two");
+    await dialog.getByRole("button", { name: choice }).click();
+
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("listitem")).toHaveText(/one/);
+    expect(await calls(page)).toEqual([
+      ["remove_torrent", { infoHash: "two", deleteFiles }],
+    ]);
+  });
+}
+
+test("keeps the torrent when removing it is cancelled", async ({ page }) => {
+  await openApp(page, { torrents: [torrent("one")] });
+  const remove = page.getByRole("button", { name: "Remove" });
+  const dialog = page.getByRole("dialog", { name: "Remove torrent" });
+
+  await remove.click();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+
+  await remove.click();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  await expect(page.getByRole("listitem")).toHaveText(/one/);
+  expect(await calls(page)).toEqual([]);
 });
 
 test("opens the folder from anywhere in the row, even between its buttons", async ({

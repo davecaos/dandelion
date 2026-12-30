@@ -28,8 +28,15 @@ pub async fn resume_torrent(info_hash: String, state: State<'_, AppState>) -> Re
 }
 
 #[tauri::command]
-pub async fn remove_torrent(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
-    state.remove(&info_hash).await.map_err(to_message)
+pub async fn remove_torrent(
+    info_hash: String,
+    delete_files: bool,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .remove(&info_hash, delete_files)
+        .await
+        .map_err(to_message)
 }
 
 #[tauri::command]

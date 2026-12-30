@@ -28,7 +28,7 @@ There are no installers for Windows or Linux yet, but you can [build the app](#b
 - A live list with progress, state (checking files, downloading, seeding, paused or error), size, download and upload speed, connected peers and time left.
 - An icon on each torrent for the type of file it is: folder, video, audio, image, document, archive or disk image.
 - Click a torrent to show its files in the folder they download to.
-- Pause, resume and remove a torrent.
+- Pause, resume and remove a torrent. Removing asks whether to delete the downloaded files too.
 - Settings for each torrent: a download limit, an upload limit and which files to download.
 - The list is saved in a local SQLite database and restored when the app starts. Paused torrents stay paused.
 
@@ -115,7 +115,7 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 - The download folder cannot be changed.
 - A file in the Downloads folder with the same name as one in the torrent is checked and reused, and the parts that do not match are overwritten.
 - Files are checked again every time the app starts, which takes a while for large torrents.
-- Removing a torrent from the list keeps its downloaded files.
+- Deleting the downloaded files of a torrent is permanent: they do not go to the Trash.
 - Changing the speed limit of a torrent checks its files again before it goes on.
 - Files that are not chosen still appear in the folder, empty or partly downloaded.
 - The app listens for peers on the first free TCP port from 4240 to 4259 and asks the router to forward it over UPnP.

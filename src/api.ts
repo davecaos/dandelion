@@ -67,8 +67,11 @@ export function resumeTorrent(infoHash: string): Promise<void> {
   return invoke("resume_torrent", { infoHash });
 }
 
-export function removeTorrent(infoHash: string): Promise<void> {
-  return invoke("remove_torrent", { infoHash });
+export function removeTorrent(
+  infoHash: string,
+  deleteFiles: boolean,
+): Promise<void> {
+  return invoke("remove_torrent", { infoHash, deleteFiles });
 }
 
 export function revealTorrent(infoHash: string): Promise<void> {

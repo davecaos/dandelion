@@ -19,6 +19,7 @@ import {
 import type { Torrent, TorrentOptions } from "./api";
 import Dialog from "./components/Dialog";
 import Header from "./components/Header";
+import RemoveForm from "./ui/RemoveForm";
 import SettingsForm from "./ui/SettingsForm";
 import Splash from "./ui/Splash";
 import TorrentList from "./ui/TorrentList";
@@ -40,6 +41,7 @@ function App() {
     torrent: Torrent;
     options: TorrentOptions;
   } | null>(null);
+  const [removing, setRemoving] = useState<Torrent | null>(null);
 
   async function refresh() {
     try {
@@ -141,11 +143,26 @@ function App() {
             onReveal={({ infoHash }) => run(() => revealTorrent(infoHash))}
             onPause={({ infoHash }) => run(() => pauseTorrent(infoHash))}
             onResume={({ infoHash }) => run(() => resumeTorrent(infoHash))}
-            onRemove={({ infoHash }) => run(() => removeTorrent(infoHash))}
+            onRemove={setRemoving}
             onSettings={(torrent) => run(() => openSettings(torrent))}
           />
         )}
       </main>
+      {removing !== null && (
+        <Dialog
+          title="Remove torrent"
+          subtitle={removing.name}
+          onClose={() => setRemoving(null)}
+        >
+          <RemoveForm
+            onCancel={() => setRemoving(null)}
+            onRemove={(deleteFiles) => {
+              setRemoving(null);
+              run(() => removeTorrent(removing.infoHash, deleteFiles));
+            }}
+          />
+        </Dialog>
+      )}
       {editing !== null && (
         <Dialog
           title="Settings"

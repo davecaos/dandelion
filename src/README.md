@@ -11,6 +11,7 @@ App.tsx                     state, errors, and what each action does
 ├── ui/TorrentList.tsx      one Row per torrent
 │   └── components/Row.tsx
 └── components/Dialog.tsx
+    ├── ui/RemoveForm.tsx   whether to delete the downloaded files too
     └── ui/SettingsForm.tsx speed limits and files of a torrent
 ```
 

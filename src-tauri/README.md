@@ -66,7 +66,7 @@ The app's own commands need no entry in `capabilities/`. A plugin function calle
 - **Errors:** return them with `?`, and add `.with_context(...)` saying what was being done. The user reads that text. Use `ensure!` and `bail!` for rules that are not met.
 - **Data from the UI is not trusted.** Check it before saving it, as `TorrentSettings::validate` does.
 - **Types sent to the UI** derive `Serialize` with `#[serde(rename_all = "camelCase")]`, and have a matching type in `api.ts`.
-- **Never delete the user's files.** Removing a torrent passes `delete_files = false`.
+- **Only delete the user's files when they ask for it.** `remove_torrent` takes the answer from the UI as `delete_files`. Anything else that takes a torrent out of the session passes `false`.
 - **Never open a downloaded file.** `reveal_torrent` only shows it in its folder, because a torrent can contain a program.
 
 ### Changing what is stored

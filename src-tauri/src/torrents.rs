@@ -115,6 +115,17 @@ fn file_kind(files: &FileInfos) -> FileKind {
     }
 }
 
+fn downloaded_files(handle: &ManagedTorrent) -> anyhow::Result<Vec<PathBuf>> {
+    handle.with_metadata(|metadata| {
+        metadata
+            .file_infos
+            .iter()
+            .filter(|file| !file.attrs.padding)
+            .map(|file| handle.output_folder().join(&file.relative_filename))
+            .collect()
+    })
+}
+
 fn bytes_per_second(mebibytes_per_second: f64) -> u64 {
     (mebibytes_per_second * BYTES_PER_MEBIBYTE) as u64
 }
@@ -240,14 +251,30 @@ impl AppState {
         self.db.set_paused(info_hash, paused)
     }
 
-    pub async fn remove(&self, info_hash: &str) -> anyhow::Result<()> {
+    pub async fn remove(&self, info_hash: &str, delete_files: bool) -> anyhow::Result<()> {
+        let mut files = Vec::new();
         if let Some(handle) = self.handle(info_hash)? {
-            let delete_files = false;
+            if delete_files {
+                files = downloaded_files(&handle)?;
+            }
             self.session
                 .delete(handle.id().into(), delete_files)
                 .await?;
+        } else {
+            ensure!(
+                !delete_files,
+                "the torrent is not loaded, so its files cannot be deleted"
+            );
         }
-        self.db.delete(info_hash)
+        self.db.delete(info_hash)?;
+
+        // librqbit only logs the files it fails to delete.
+        files.retain(|file| file.exists());
+        ensure!(
+            files.is_empty(),
+            "the torrent was removed, but these files could not be deleted: {files:?}"
+        );
+        Ok(())
     }
 
     /// The first file or folder of the torrent inside the folder it downloads to.
@@ -627,12 +654,57 @@ mod tests {
         tauri::async_runtime::block_on(async {
             let show = Show::new("remove").await;
 
-            show.state.remove(&show.info_hash).await.unwrap();
+            show.state.remove(&show.info_hash, false).await.unwrap();
 
             assert!(show.state.list().unwrap().is_empty());
             assert!(show.state.handle(&show.info_hash).unwrap().is_none());
             assert!(show.dir.join("show/1.mkv").exists());
             assert!(show.dir.join("show/2.mkv").exists());
+        });
+    }
+
+    #[test]
+    fn deletes_only_the_files_of_the_torrent() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("delete").await;
+            let notes = show.dir.join("show/notes.txt");
+            std::fs::write(&notes, "not in the torrent").unwrap();
+
+            show.state.remove(&show.info_hash, true).await.unwrap();
+
+            assert!(show.state.list().unwrap().is_empty());
+            assert!(!show.dir.join("show/1.mkv").exists());
+            assert!(!show.dir.join("show/2.mkv").exists());
+            assert!(notes.exists());
+            assert!(show.torrent_path.exists());
+        });
+    }
+
+    #[test]
+    fn deletes_the_folder_of_the_torrent_when_nothing_else_is_in_it() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("delete-folder").await;
+
+            show.state.remove(&show.info_hash, true).await.unwrap();
+
+            assert!(!show.dir.join("show").exists());
+            assert!(show.dir.exists());
+        });
+    }
+
+    #[test]
+    fn reports_the_files_that_could_not_be_deleted() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("delete-fails").await;
+            let blocked = show.dir.join("show/1.mkv");
+            std::fs::remove_file(&blocked).unwrap();
+            std::fs::create_dir(&blocked).unwrap();
+
+            let error = show.state.remove(&show.info_hash, true).await.unwrap_err();
+
+            assert!(error.to_string().contains("1.mkv"), "{error}");
+            assert!(!error.to_string().contains("2.mkv"), "{error}");
+            assert!(show.state.list().unwrap().is_empty());
         });
     }
 
@@ -677,7 +749,9 @@ mod tests {
             assert_eq!(view.error.as_deref(), Some("could not be loaded"));
             assert!(state.set_paused(&info_hash, true).await.is_err());
 
-            state.remove(&info_hash).await.unwrap();
+            assert!(state.remove(&info_hash, true).await.is_err());
+            assert_eq!(state.list().unwrap().len(), 1);
+            state.remove(&info_hash, false).await.unwrap();
             assert!(state.list().unwrap().is_empty());
         });
     }

@@ -167,7 +167,7 @@ function TorrentList({
                 <button
                   className="p-2"
                   onClick={() => onRemove(torrent)}
-                  title="Remove from the list. Downloaded files are kept."
+                  title="Remove"
                   aria-label="Remove"
                 >
                   <TrashIcon size={18} />
