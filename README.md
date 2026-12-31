@@ -109,6 +109,7 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 - `src-tauri/src/settings.rs`: the settings of a torrent and their limits.
 - `src-tauri/src/automation.rs`: the weekly schedule, and when the downloads count as finished.
 - `src-tauri/src/power.rs`: quitting, sleeping and shutting down.
+- `src-tauri/src/install.rs`: copying the app to Applications from the macOS disk image.
 - `src-tauri/src/torrents.rs`: the librqbit session and everything done with a torrent.
 - `src/`: the React UI. It asks for the list once a second. [Its README](src/README.md) explains how it is built and how to add components.
 - `src/components/`: the generic components, which know nothing about torrents.

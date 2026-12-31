@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { calls, openApp, torrent, week } from "./fakeBackend";
+import type { Locator, Page } from "@playwright/test";
+import { BURST_MS } from "../src/ui/Flowers";
+import { calls, openApp, openInstaller, torrent, week } from "./fakeBackend";
 
 test("shows an empty list after the loading animation", async ({ page }) => {
   await openApp(page);
@@ -287,4 +289,217 @@ for (const viewport of [
       viewport.width - 100,
     );
   });
+}
+
+test("loses its seeds as the icon is dragged, and gets them back if it is not installed", async ({
+  page,
+}) => {
+  await openInstaller(page, {
+    installer: { replaces: true },
+    installError: "not allowed to write in Applications",
+  });
+  const icon = page.getByRole("button", { name: "Install Dandelion" });
+  const flower = async () =>
+    (await icon.locator("svg").innerHTML())
+      .match(/-?[\d.]+(e-?\d+)?/g)!
+      .map(Number);
+  // lottie skips changes that are too small to see, so the last decimals depend on the way there.
+  const looksLike = async (other: number[]) =>
+    (await flower()).every(
+      (number, index) => Math.abs(number - other[index]) < 0.01,
+    );
+  await expect(page.getByRole("status")).toContainText("closes and replaces");
+  await expect(page.locator('img[src^="blob:"]')).toHaveJSProperty("naturalWidth", 1);
+  const { x, y } = await center(icon);
+  const whole = await flower();
+  const background = await seeds(page);
+
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 100, y);
+  await expect.poll(() => center(icon)).toEqual({ x: x + 100, y });
+  await expect.poll(() => looksLike(whole)).toBe(false);
+  const quarter = await flower();
+  await page.mouse.move(x + 200, y + 30);
+  await expect.poll(() => looksLike(quarter)).toBe(false);
+  expect(await looksLike(whole)).toBe(false);
+
+  await page.mouse.move(x + 100, y);
+  await expect.poll(() => looksLike(quarter)).toBe(true);
+
+  await page.mouse.up();
+  await expect.poll(() => looksLike(whole)).toBe(true);
+  expect(await calls(page)).toEqual([]);
+  expect(await seeds(page)).toEqual(background);
+
+  await expect(icon).toBeEnabled();
+  expect(await center(icon)).toEqual({ x, y });
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 380, y + 20);
+  await page.mouse.up();
+  await expect(page.getByRole("status")).toContainText("not allowed to write");
+  expect(await calls(page)).toEqual([["install", {}]]);
+  await expect.poll(() => seeds(page)).not.toEqual(background);
+  await expect.poll(() => looksLike(whole)).toBe(true);
+  expect(await seeds(page)).toEqual(background);
+  await expect(icon).toBeEnabled();
+});
+
+test("bursts the flowers of the background as soon as the icon is dropped", async ({
+  page,
+}) => {
+  await openInstaller(page, {
+    installer: { replaces: true },
+    installMs: BURST_MS + 1000,
+  });
+  const { x, y } = await center(
+    page.getByRole("button", { name: "Install Dandelion" }),
+  );
+  const folder = await center(page.getByText("Applications", { exact: true }));
+  const whole = await seeds(page);
+
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(folder.x, folder.y);
+  expect(await seeds(page)).toEqual(whole);
+  await page.mouse.up();
+
+  await expect
+    .poll(() => visibleSeeds(page), { intervals: [100] })
+    .toBe(0);
+  expect(await calls(page)).toEqual([["install", {}]]);
+  await expect
+    .poll(() => calls(page))
+    .toEqual([
+      ["install", {}],
+      ["open_installed", {}],
+    ]);
+});
+
+test("installs even if the window draws nothing after the icon is grabbed", async ({
+  page,
+}) => {
+  await openInstaller(page, { installer: { replaces: false } });
+  const icon = page.getByRole("button", { name: "Install Dandelion" });
+  const { x, y } = await center(icon);
+
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await icon.evaluate(
+    (button, folder) => {
+      window.requestAnimationFrame = () => 0;
+      for (const type of ["pointermove", "pointerup"]) {
+        button.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, ...folder }),
+        );
+      }
+    },
+    { clientX: x + 400, clientY: y },
+  );
+
+  await expect
+    .poll(() => calls(page))
+    .toEqual([
+      ["install", {}],
+      ["open_installed", {}],
+    ]);
+});
+
+test("does not install with a secondary click", async ({ page }) => {
+  await openInstaller(page, { installer: { replaces: false } });
+  const icon = page.getByRole("button", { name: "Install Dandelion" });
+  const { x, y } = await center(icon);
+
+  const drag = async (button: "left" | "right") => {
+    await page.mouse.move(x, y);
+    await page.mouse.down({ button });
+    await page.mouse.move(x + 400, y);
+    await page.mouse.up({ button });
+  };
+
+  await drag("right");
+  await page.keyboard.down("Control");
+  await drag("left");
+
+  await expect(icon).toBeEnabled();
+  expect(await center(icon)).toEqual({ x, y });
+  expect(await calls(page)).toEqual([]);
+});
+
+test("does not let go of the icon while it is installing", async ({ page }) => {
+  await openInstaller(page, {
+    installer: { replaces: false },
+    installMs: BURST_MS,
+  });
+  const icon = page.getByRole("button", { name: "Install Dandelion" });
+  const { x, y } = await center(icon);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 400, y);
+  await page.mouse.up();
+
+  await page.mouse.down();
+  await page.mouse.move(x, y);
+  await page.mouse.up();
+
+  await expect(icon).toBeDisabled();
+  expect(await center(icon)).toEqual({ x: x + 400, y });
+  await expect
+    .poll(() => calls(page))
+    .toEqual([
+      ["install", {}],
+      ["open_installed", {}],
+    ]);
+});
+
+test("installs with the keyboard, and opens the app once the seeds are gone", async ({
+  page,
+}) => {
+  await openInstaller(page, { installer: { replaces: false } });
+  const start = Date.now();
+
+  await page.getByRole("button", { name: "Install Dandelion" }).press("Enter");
+
+  await expect.poll(() => calls(page)).toEqual([["install", {}]]);
+  expect(await visibleSeeds(page)).toBeGreaterThan(0);
+  await expect.poll(() => calls(page)).toContainEqual(["open_installed", {}]);
+  expect(Date.now() - start).toBeGreaterThanOrEqual(BURST_MS);
+  await expect.poll(() => visibleSeeds(page)).toBe(0);
+});
+
+test("puts the icon back and says why if the installed app does not open", async ({
+  page,
+}) => {
+  await openInstaller(page, {
+    installer: { replaces: true },
+    openError: "Quit the Dandelion that is open and try again",
+  });
+  const icon = page.getByRole("button", { name: "Install Dandelion" });
+  const home = await center(icon);
+
+  await icon.press("Enter");
+
+  await expect(page.getByRole("status")).toContainText("try again");
+  await expect(icon).toBeEnabled();
+  expect(await center(icon)).toEqual(home);
+});
+
+async function center(icon: Locator) {
+  const box = (await icon.boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/** Where each seed of the background is, and how opaque. */
+function seeds(page: Page) {
+  return page.locator("main > svg path").evaluateAll((paths) =>
+    paths.map((path) => {
+      const { transform, opacity } = getComputedStyle(path);
+      return { transform, opacity };
+    }),
+  );
+}
+
+async function visibleSeeds(page: Page) {
+  return (await seeds(page)).filter(({ opacity }) => opacity !== "0").length;
 }

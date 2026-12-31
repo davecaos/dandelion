@@ -71,6 +71,31 @@ export interface AutomationStatus {
   failure: string | null;
 }
 
+export interface InstallerInfo {
+  /** Whether there is already a Dandelion in Applications. */
+  replaces: boolean;
+}
+
+/** `null` when the app can run from where it is. */
+export function installer(): Promise<InstallerInfo | null> {
+  return invoke("installer");
+}
+
+/** The icon macOS gives to the Applications folder, as a PNG. */
+export function applicationsIcon(): Promise<ArrayBuffer> {
+  return invoke("applications_icon");
+}
+
+/** Copies this app to Applications. */
+export function install(): Promise<void> {
+  return invoke("install");
+}
+
+/** Quits the older app, if it is open, opens the installed one and quits this one. */
+export function openInstalled(): Promise<void> {
+  return invoke("open_installed");
+}
+
 export function listTorrents(): Promise<Torrent[]> {
   return invoke("list_torrents");
 }

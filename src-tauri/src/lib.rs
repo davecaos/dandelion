@@ -2,6 +2,7 @@ mod automation;
 mod commands;
 mod db;
 mod file_kind;
+mod install;
 mod power;
 mod schema;
 mod settings;
@@ -17,9 +18,16 @@ use torrents::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let installing = install::installer().is_some();
+    let mut context = tauri::generate_context!();
+    // The icon of the installer can be dragged while another app is in front, as in the Finder.
+    context.config_mut().app.windows[0].accept_first_mouse = installing;
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
+            if installing {
+                return Ok(());
+            }
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             let state = block_on(AppState::new(
@@ -41,6 +49,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::installer,
+            commands::applications_icon,
+            commands::install,
+            commands::open_installed,
             commands::add_torrent,
             commands::list_torrents,
             commands::pause_torrent,
@@ -54,7 +66,7 @@ pub fn run() {
             commands::automation_status,
             commands::cancel_after_downloads
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }
 

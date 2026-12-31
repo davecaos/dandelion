@@ -15,6 +15,18 @@
   --color-paused: #8e8e8e;
   --color-active: #0d9f90;
   --color-off: #a3a3a3;
+
+  --animate-seed-burst: seed-burst cubic-bezier(0.1, 0.7, 0.3, 1) forwards;
+
+  @keyframes seed-burst {
+    55% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      transform: var(--flown);
+    }
+  }
 }
 
 @layer base {

@@ -5,6 +5,7 @@ This folder is the window you see: a React 19 app in TypeScript, styled with Tai
 ## How it fits together
 
 ```
+main.tsx                    App, or ui/Installer.tsx when it runs from the disk image
 App.tsx                     state, errors, and what each action does
 ├── ui/Splash.tsx           loading animation
 ├── components/Header.tsx
@@ -22,13 +23,13 @@ App.tsx                     state, errors, and what each action does
 
 | File          | What it is for                                                             |
 | ------------- | -------------------------------------------------------------------------- |
-| `main.tsx`    | Mounts `App`.                                                              |
+| `main.tsx`    | Mounts `App`, or `Installer` when the app runs from the disk image.        |
 | `api.ts`      | Every call to Rust, and the types of the data. No other file uses `invoke`. |
 | `format.ts`   | Turns bytes into text such as `1.5 GiB`.                                   |
 | `App.css`     | Loads Tailwind, and sets the theme colors and the look of every button.    |
 | `components/` | Generic components, which know nothing about torrents.                     |
 | `ui/`         | The parts of this app, such as the torrent list and the loading animation. |
-| `assets/`     | The logo and the loading animation.                                        |
+| `assets/`     | The logo, the loading animation and the images of the installer.           |
 
 Data goes one way:
 
@@ -38,7 +39,9 @@ Data goes one way:
 
 The header stays in place and the list scrolls below it, so the window itself never scrolls. Rows take the full width of the window.
 
-There is no router and no state library. `useState` in `App` is enough for one screen.
+`Installer` places the loading animation at the frame that matches how far the icon was dragged, so the seeds go back when the icon does. When the icon is dropped on the folder, the flowers of the background burst (`ui/Flowers.tsx`) while Rust copies the app, and then the installed app opens. Their stems are part of `installer-background.svg`, so change both together.
+
+There is no router and no state library. `main.tsx` chooses the screen once, and `useState` is enough for each one.
 
 ## Adding a component
 

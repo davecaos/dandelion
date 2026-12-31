@@ -32,7 +32,7 @@ pub fn run(action: AfterDownloads, app: &AppHandle) -> anyhow::Result<()> {
 }
 
 /// Returns what the command wrote.
-fn execute(command: &mut Command) -> anyhow::Result<String> {
+pub fn execute(command: &mut Command) -> anyhow::Result<String> {
     let output = command
         .output()
         .with_context(|| format!("running {command:?}"))?;

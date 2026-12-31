@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import type {
   AppSettings,
   AutomationStatus,
+  InstallerInfo,
   SlotMode,
   Torrent,
   TorrentOptions,
@@ -16,6 +17,11 @@ declare global {
 }
 
 export interface Backend {
+  installer: InstallerInfo | null;
+  installError: string | null;
+  openError: string | null;
+  /** How long the copy to Applications takes. */
+  installMs: number;
   torrents: Torrent[];
   /** The files the user picks in the system dialog. */
   picked: string[];
@@ -45,14 +51,43 @@ export function week(mode: SlotMode): SlotMode[][] {
   return Array.from({ length: 7 }, () => Array<SlotMode>(24).fill(mode));
 }
 
-/** Opens the app with a stand-in for the Rust side, and skips the loading animation. */
-export async function openApp(page: Page, backend: Partial<Backend> = {}) {
+async function fakeRust(page: Page, backend: Partial<Backend>) {
   await page.addInitScript(
-    ({ torrents, picked, options, settings, automation, added }) => {
+    ({
+      installer,
+      installError,
+      openError,
+      installMs,
+      torrents,
+      picked,
+      options,
+      settings,
+      automation,
+      added,
+    }) => {
       window.calls = [];
       const find = (args: Args) =>
         torrents.find(({ infoHash }) => infoHash === args.infoHash)!;
       const commands: Record<string, (args: Args) => unknown> = {
+        installer: () => installer,
+        applications_icon: () =>
+          Uint8Array.from(
+            atob(
+              "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            ),
+            (character) => character.charCodeAt(0),
+          ).buffer,
+        install: async () => {
+          await new Promise((resolve) => setTimeout(resolve, installMs));
+          if (installError !== null) {
+            throw installError;
+          }
+        },
+        open_installed: () => {
+          if (openError !== null) {
+            throw openError;
+          }
+        },
         list_torrents: () => structuredClone(torrents),
         "plugin:dialog|open": () => picked,
         add_torrent: ({ path }) => {
@@ -94,7 +129,14 @@ export async function openApp(page: Page, backend: Partial<Backend> = {}) {
       Object.assign(window, {
         __TAURI_INTERNALS__: {
           invoke: async (command: string, args: Args) => {
-            if (!["list_torrents", "automation_status"].includes(command)) {
+            if (
+              ![
+                "installer",
+                "applications_icon",
+                "list_torrents",
+                "automation_status",
+              ].includes(command)
+            ) {
               window.calls.push([command, args]);
             }
             return commands[command](args);
@@ -103,6 +145,10 @@ export async function openApp(page: Page, backend: Partial<Backend> = {}) {
       });
     },
     {
+      installer: null,
+      installError: null,
+      openError: null,
+      installMs: 0,
       torrents: [],
       picked: [],
       options: {
@@ -119,10 +165,24 @@ export async function openApp(page: Page, backend: Partial<Backend> = {}) {
       ...backend,
     },
   );
+}
+
+/** Opens the app with a stand-in for the Rust side, and skips the loading animation. */
+export async function openApp(page: Page, backend: Partial<Backend> = {}) {
+  await fakeRust(page, backend);
   await page.clock.install();
   await page.goto("/");
   await page.getByRole("status", { name: "Loading" }).locator("svg").waitFor();
   await page.clock.fastForward(3000);
+}
+
+/** Opens the app as if it were still in the disk image. */
+export async function openInstaller(
+  page: Page,
+  backend: Pick<Backend, "installer"> & Partial<Backend>,
+) {
+  await fakeRust(page, backend);
+  await page.goto("/");
 }
 
 export function calls(page: Page) {

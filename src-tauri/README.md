@@ -14,7 +14,7 @@ React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqb
 | ------------------- | ------------------------------------------------------------------------------------ |
 | `src/main.rs`       | Calls `run()` in `lib.rs`.                                                           |
 | `src/lib.rs`        | Starts Tauri, creates `AppState` and registers the commands.                         |
-| `src/commands.rs`   | The commands the UI calls. Each one only calls `AppState`.                           |
+| `src/commands.rs`   | The commands the UI calls. Each one is thin and leaves the work to another module.   |
 | `src/torrents.rs`   | `AppState` and everything done with a torrent.                                       |
 | `src/db.rs`         | The SQLite store, with [Diesel](https://diesel.rs). The only file with queries.      |
 | `src/schema.rs`     | The tables and columns, as Diesel sees them.                                         |
@@ -22,6 +22,7 @@ React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqb
 | `src/settings.rs`   | The settings of a torrent and the rules they must follow.                            |
 | `src/automation.rs` | The preferences of the app, the weekly schedule, and when the downloads count as finished. |
 | `src/power.rs`, `src/power/` | Quits the app, puts the computer to sleep or shuts it down. There is one file for each system, and only the one for the current system is compiled. |
+| `src/install.rs`    | Copies the app to Applications when it runs from the macOS disk image.               |
 | `src/file_kind.rs`  | Tells the type of a file from its extension.                                         |
 | `tauri.conf.json`   | App name, window size, icons and build commands.                                     |
 | `Info.plist`, `Entitlements.plist` | What macOS needs to let the app ask for permission to shut down.      |
@@ -36,6 +37,14 @@ React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqb
 When the app starts, `AppState::new` reads the database and loads every torrent into the session, which checks the files already on disk. A torrent that cannot be loaded stays in the list as an error, and the others go on.
 
 `list` joins both into `TorrentView`, which is what the UI receives once a second. A torrent is identified everywhere by its info hash.
+
+### Installing on macOS
+
+When the app runs from a mounted disk image, `lib.rs` does not create `AppState`, so no torrent starts, and the UI shows the installer. Commands that take `AppState` fail in that mode.
+
+`install` copies the app to Applications and leaves the older one open, so a copy that fails interrupts nothing. `open_installed` quits the older one just before it opens the new one, because two copies would download the same torrents into the same files. Ending the process loses nothing: every change is already in the database, and the app checks the files again when it starts.
+
+The copy in Applications has no quarantine mark, because the user already let macOS open the app. With the mark, macOS would block it again and run it from a temporary folder, and the installer would come back.
 
 ### The schedule and the end of the downloads
 

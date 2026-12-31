@@ -2,12 +2,42 @@ use std::time::Instant;
 
 use anyhow::Context;
 use tauri::async_runtime::spawn_blocking;
-use tauri::State;
+use tauri::ipc::Response;
+use tauri::{AppHandle, State};
 
 use crate::automation::{AppSettings, AutomationStatus, Slot};
+use crate::install::{self, Installer};
 use crate::power;
 use crate::settings::TorrentSettings;
 use crate::torrents::{to_message, AppState, TorrentOptions, TorrentView};
+
+#[tauri::command]
+pub async fn installer() -> Option<Installer> {
+    install::installer()
+}
+
+#[tauri::command]
+pub async fn applications_icon() -> Result<Response, String> {
+    install::applications_icon()
+        .map(Response::new)
+        .map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn install() -> Result<(), String> {
+    spawn_blocking(install::install)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn open_installed(app: AppHandle) -> Result<(), String> {
+    spawn_blocking(move || install::open_installed(&app))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(to_message)
+}
 
 #[tauri::command]
 pub async fn add_torrent(path: String, state: State<'_, AppState>) -> Result<(), String> {
