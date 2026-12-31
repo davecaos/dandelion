@@ -71,6 +71,8 @@ cd src-tauri && cargo test      # Rust tests
 
 The UI tests need Node.js 22.22.2 or newer 22.x, or 24.15 or newer. The Playwright tests replace the Rust side with a fake one, so they download nothing.
 
+GitHub Actions runs all of them on every pull request, and builds the app on macOS, Windows and Linux.
+
 ## Build
 
 ```sh
@@ -129,4 +131,4 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 - A shutdown is a normal one, so another app with unsaved changes can stop it.
 - On Windows, sleeping does not work on computers with Modern Standby, which includes many recent laptops. Dandelion tells you when you save that option.
 - On Linux, sleeping and shutting down need systemd, and a user who can do it without a password. Dandelion tells you when you save that option.
-- It has only been tested on macOS.
+- Nobody has tried it on Windows or Linux yet: there, only the build and the automatic tests are checked.

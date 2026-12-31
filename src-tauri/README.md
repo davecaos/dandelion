@@ -25,6 +25,7 @@ React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqb
 | `src/file_kind.rs`  | Tells the type of a file from its extension.                                         |
 | `tauri.conf.json`   | App name, window size, icons and build commands.                                     |
 | `Info.plist`, `Entitlements.plist` | What macOS needs to let the app ask for permission to shut down.      |
+| `windows-app-manifest.xml` | Tells Windows which version of its controls to use. `build.rs` adds it to the app and to the tests. |
 | `capabilities/`     | What the UI may do with Tauri and its plugins, such as opening the file dialog.      |
 
 ### Two sources of truth
