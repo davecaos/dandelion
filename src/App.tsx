@@ -13,6 +13,7 @@ import {
   automationStatus,
   cancelAfterDownloads,
   listTorrents,
+  moveTorrent,
   pauseTorrent,
   removeTorrent,
   resumeTorrent,
@@ -112,6 +113,13 @@ function App() {
     await refresh();
   }
 
+  function move(torrent: Torrent, index: number) {
+    const others = torrents.filter((other) => other !== torrent);
+    // Shown at once, because Rust takes a moment to pause and resume torrents.
+    setTorrents([...others.slice(0, index), torrent, ...others.slice(index)]);
+    run(() => moveTorrent(torrent.infoHash, index));
+  }
+
   async function openSettings(torrent: Torrent) {
     setEditing({ torrent, options: await torrentOptions(torrent.infoHash) });
   }
@@ -190,6 +198,7 @@ function App() {
             onResume={({ infoHash }) => run(() => resumeTorrent(infoHash))}
             onRemove={setRemoving}
             onSettings={(torrent) => run(() => openSettings(torrent))}
+            onMove={move}
           />
         )}
       </main>

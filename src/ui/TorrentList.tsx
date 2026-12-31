@@ -19,6 +19,7 @@ import {
 import type { Icon } from "@phosphor-icons/react";
 import type { FileKind, Torrent, TorrentState } from "../api";
 import Row from "../components/Row";
+import SortableList from "../components/SortableList";
 import { formatBytes } from "../format";
 
 const STATE_LABELS: Record<TorrentState, string> = {
@@ -26,6 +27,7 @@ const STATE_LABELS: Record<TorrentState, string> = {
   downloading: "Downloading",
   seeding: "Seeding",
   scheduled: "Waiting for schedule",
+  queued: "Queued",
   paused: "Paused",
   error: "Error",
 };
@@ -35,6 +37,7 @@ const STATE_COLORS: Record<TorrentState, string> = {
   downloading: "text-accent",
   seeding: "text-seeding",
   scheduled: "text-paused",
+  queued: "text-paused",
   paused: "text-paused",
   error: "text-accent",
 };
@@ -52,6 +55,10 @@ const KIND_ICONS: Record<FileKind, Icon> = {
 
 function isActive(state: TorrentState) {
   return state === "downloading" || state === "seeding";
+}
+
+function isWaiting(state: TorrentState) {
+  return state === "scheduled" || state === "queued";
 }
 
 function TorrentProgress({ torrent }: { torrent: Torrent }) {
@@ -118,6 +125,7 @@ interface Props {
   onResume: (torrent: Torrent) => void;
   onRemove: (torrent: Torrent) => void;
   onSettings: (torrent: Torrent) => void;
+  onMove: (torrent: Torrent, index: number) => void;
 }
 
 function TorrentList({
@@ -127,69 +135,80 @@ function TorrentList({
   onResume,
   onRemove,
   onSettings,
+  onMove,
 }: Props) {
+  function row(torrent: Torrent) {
+    const KindIcon = KIND_ICONS[torrent.kind];
+    return (
+      <Row
+        icon={
+          <KindIcon
+            className={`shrink-0 ${STATE_COLORS[torrent.state]}`}
+            size={36}
+          />
+        }
+        title={torrent.name}
+        tooltip="Show in folder, or drag to change its priority"
+        onClick={() => onReveal(torrent)}
+        actions={
+          <>
+            {(isActive(torrent.state) || isWaiting(torrent.state)) && (
+              <button
+                className="p-2"
+                onClick={() => onPause(torrent)}
+                title="Pause"
+                aria-label="Pause"
+              >
+                <PauseIcon size={18} />
+              </button>
+            )}
+            {torrent.state === "paused" && (
+              <button
+                className="p-2"
+                onClick={() => onResume(torrent)}
+                title="Resume"
+                aria-label="Resume"
+              >
+                <PlayIcon size={18} />
+              </button>
+            )}
+            <button
+              className="p-2"
+              onClick={() => onRemove(torrent)}
+              title="Remove"
+              aria-label="Remove"
+            >
+              <TrashIcon size={18} />
+            </button>
+            <button
+              className="p-2"
+              onClick={() => onSettings(torrent)}
+              title="Settings"
+              aria-label="Settings"
+            >
+              <DotsThreeVerticalIcon size={18} weight="bold" />
+            </button>
+          </>
+        }
+      >
+        <TorrentProgress torrent={torrent} />
+      </Row>
+    );
+  }
+
   return (
-    <ul className="space-y-3">
-      {torrents.map((torrent) => {
-        const KindIcon = KIND_ICONS[torrent.kind];
-        return (
-          <Row
-            key={torrent.infoHash}
-            icon={
-              <KindIcon
-                className={`shrink-0 ${STATE_COLORS[torrent.state]}`}
-                size={36}
-              />
-            }
-            title={torrent.name}
-            tooltip="Show in folder"
-            onClick={() => onReveal(torrent)}
-            actions={
-              <>
-                {(isActive(torrent.state) || torrent.state === "scheduled") && (
-                  <button
-                    className="p-2"
-                    onClick={() => onPause(torrent)}
-                    title="Pause"
-                    aria-label="Pause"
-                  >
-                    <PauseIcon size={18} />
-                  </button>
-                )}
-                {torrent.state === "paused" && (
-                  <button
-                    className="p-2"
-                    onClick={() => onResume(torrent)}
-                    title="Resume"
-                    aria-label="Resume"
-                  >
-                    <PlayIcon size={18} />
-                  </button>
-                )}
-                <button
-                  className="p-2"
-                  onClick={() => onRemove(torrent)}
-                  title="Remove"
-                  aria-label="Remove"
-                >
-                  <TrashIcon size={18} />
-                </button>
-                <button
-                  className="p-2"
-                  onClick={() => onSettings(torrent)}
-                  title="Settings"
-                  aria-label="Settings"
-                >
-                  <DotsThreeVerticalIcon size={18} weight="bold" />
-                </button>
-              </>
-            }
-          >
-            <TorrentProgress torrent={torrent} />
-          </Row>
-        );
-      })}
-    </ul>
+    <SortableList
+      items={torrents.map((torrent) => ({
+        id: torrent.infoHash,
+        content: row(torrent),
+      }))}
+      onMove={(id, index) =>
+        onMove(
+          torrents.find(({ infoHash }) => infoHash === id)!,
+          index,
+        )
+      }
+    />
   );
 }
 

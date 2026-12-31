@@ -7,6 +7,9 @@ import { AFTER_DOWNLOADS_LABELS } from "./afterDownloads";
 import ModePicker from "./ModePicker";
 import ScheduleGrid from "./ScheduleGrid";
 
+// The backend keeps the number in 32 bits.
+const MAX_DOWNLOADS = 4294967295;
+
 interface Props {
   settings: AppSettings;
   onCancel: () => void;
@@ -24,7 +27,13 @@ function PreferencesForm({ settings, onCancel, onSave }: Props) {
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    onSave({ afterDownloads, scheduleEnabled, schedule });
+    const max = new FormData(event.currentTarget).get("maxDownloads");
+    onSave({
+      afterDownloads,
+      scheduleEnabled,
+      schedule,
+      maxDownloads: max === "" ? null : Number(max),
+    });
   }
 
   function toggleSchedule(enabled: boolean) {
@@ -34,6 +43,22 @@ function PreferencesForm({ settings, onCancel, onSave }: Props) {
 
   return (
     <form onSubmit={save}>
+      <label className="mb-2 flex items-center gap-2">
+        Downloads at the same time
+        <input
+          className="ml-auto w-33 rounded-md border border-neutral-500/40 bg-control px-2 py-1.5"
+          type="number"
+          name="maxDownloads"
+          min={1}
+          max={MAX_DOWNLOADS}
+          placeholder="No limit"
+          defaultValue={settings.maxDownloads ?? ""}
+        />
+      </label>
+      <p className="mb-3 text-sm opacity-70">
+        The torrents at the top of the list go first, and the others wait. One
+        that receives nothing for a minute lets the next one start.
+      </p>
       <label className="mb-2 flex items-center gap-2">
         When downloads finish
         <select

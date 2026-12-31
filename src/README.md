@@ -10,11 +10,12 @@ App.tsx                     state, errors, and what each action does
 ├── ui/Splash.tsx           loading animation
 ├── components/Header.tsx
 ├── ui/TorrentList.tsx      one Row per torrent
+│   ├── components/SortableList.tsx  dragging a row to another place
 │   └── components/Row.tsx
 └── components/Dialog.tsx
     ├── ui/RemoveForm.tsx   whether to delete the downloaded files too
     ├── ui/SettingsForm.tsx speed limits and files of a torrent
-    ├── ui/PreferencesForm.tsx  what to do when the downloads finish
+    ├── ui/PreferencesForm.tsx  the queue, the schedule and the end of the downloads
     │   ├── components/Switch.tsx
     │   ├── ui/ScheduleGrid.tsx the weekly schedule
     │   └── ui/ModePicker.tsx   the mode to paint the hours with
@@ -39,6 +40,8 @@ Data goes one way:
 
 The header stays in place and the list scrolls below it, so the window itself never scrolls. Rows take the full width of the window.
 
+`SortableList` follows the pointer itself instead of using HTML drag and drop, which Tauri can take over to receive files. It only tells where a row was dropped: `App` shows the new order at once, and Rust saves it.
+
 `Installer` places the loading animation at the frame that matches how far the icon was dragged, so the seeds go back when the icon does. When the icon is dropped on the folder, the flowers of the background burst (`ui/Flowers.tsx`) while Rust copies the app, and then the installed app opens. Their stems are part of `installer-background.svg`, so change both together.
 
 There is no router and no state library. `main.tsx` chooses the screen once, and `useState` is enough for each one.
@@ -47,7 +50,7 @@ There is no router and no state library. `main.tsx` chooses the screen once, and
 
 First decide where it goes:
 
-- **`src/components/`** if it would make sense in an app that has nothing to do with torrents, like `Header`, `Row`, `Dialog` and `Switch`. It must not import from `api.ts` or have "torrent" in its name, props or styles.
+- **`src/components/`** if it would make sense in an app that has nothing to do with torrents, like `Header`, `Row`, `SortableList`, `Dialog` and `Switch`. It must not import from `api.ts` or have "torrent" in its name, props or styles.
 - **`src/ui/`** if it only makes sense in Dandelion, like `TorrentList`, `SettingsForm` and `Splash`. Build it from the generic components when they fit.
 
 Extract a component when a second place needs it, or when a file is doing two jobs. Until then, keep the markup where it is used.

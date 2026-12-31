@@ -1,10 +1,12 @@
 use std::collections::HashSet;
+use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Local, Timelike};
 use serde::{Deserialize, Serialize};
 
 const COUNTDOWN: Duration = Duration::from_secs(60);
+const DEFAULT_MAX_DOWNLOADS: Option<NonZeroU32> = NonZeroU32::new(3);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,13 +30,26 @@ pub enum SlotMode {
 }
 
 /// What the user chose for the whole app.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppSettings {
     pub after_downloads: AfterDownloads,
     pub schedule_enabled: bool,
     /// By day, starting on Monday, and then by hour, in local time.
     pub schedule: [[SlotMode; 24]; 7],
+    /// How many torrents download at the same time. `None` means no limit.
+    pub max_downloads: Option<NonZeroU32>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            after_downloads: AfterDownloads::default(),
+            schedule_enabled: false,
+            schedule: Default::default(),
+            max_downloads: DEFAULT_MAX_DOWNLOADS,
+        }
+    }
 }
 
 impl AppSettings {
@@ -75,7 +90,7 @@ impl Slot {
 pub enum Progress {
     /// Whether it is finished is not known until its files are checked.
     Checking,
-    /// Downloading, or waiting for the schedule to let it download.
+    /// Downloading, or waiting for the schedule or the queue to let it download.
     Unfinished,
     Finished,
     /// Paused by the user or failed, so it is not going to finish by itself.
@@ -229,6 +244,7 @@ mod tests {
             "afterDownloads": "shutDown",
             "scheduleEnabled": true,
             "schedule": vec![["off"; 24]; 7],
+            "maxDownloads": null,
         }))
         .unwrap();
 
@@ -238,6 +254,7 @@ mod tests {
                 after_downloads: AfterDownloads::ShutDown,
                 schedule_enabled: true,
                 schedule: [[SlotMode::Off; 24]; 7],
+                max_downloads: None,
             }
         );
     }

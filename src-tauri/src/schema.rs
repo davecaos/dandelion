@@ -6,6 +6,7 @@ diesel::table! {
         total_bytes -> BigInt,
         paused -> Bool,
         added_at -> BigInt,
+        position -> BigInt,
     }
 }
 

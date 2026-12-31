@@ -28,6 +28,7 @@ function renderTorrent(changes: Partial<Torrent> = {}) {
     onResume: vi.fn(),
     onRemove: vi.fn(),
     onSettings: vi.fn(),
+    onMove: vi.fn(),
   };
   render(<TorrentList torrents={[torrent]} {...callbacks} />);
   return { torrent, callbacks };
@@ -90,6 +91,7 @@ test.each<[TorrentState, string[]]>([
   ["downloading", ["Pause", "Remove", "Settings"]],
   ["seeding", ["Pause", "Remove", "Settings"]],
   ["scheduled", ["Pause", "Remove", "Settings"]],
+  ["queued", ["Pause", "Remove", "Settings"]],
   ["paused", ["Resume", "Remove", "Settings"]],
   ["checking", ["Remove", "Settings"]],
   ["error", ["Remove", "Settings"]],
