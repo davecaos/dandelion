@@ -4,7 +4,11 @@
 
 <h1 align="center">Dandelion</h1>
 
-A small desktop BitTorrent client built with Tauri 2, React and TypeScript. It is a prototype: you add `.torrent` files, they download side by side, and the list is still there the next time you open the app.
+<p align="center">
+  <a href="https://v2.tauri.app"><img src="https://img.shields.io/badge/Made%20with-Tauri%202-24C8D8?logo=tauri&logoColor=white" alt="Made with Tauri 2"></a>
+</p>
+
+A small desktop BitTorrent client built with Tauri 2, Rust, React and TypeScript. It is a prototype: you add `.torrent` files, they download side by side, and the list is still there the next time you open the app.
 
 <p align="center">
   <img src="docs/screenshot.png" width="800" alt="Dandelion in light mode, downloading a folder, a movie, an album and other torrents at the same time">
