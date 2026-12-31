@@ -58,6 +58,14 @@ test("hides speeds, peers and time left while paused", () => {
   expect(screen.queryByText("5m left")).toBeNull();
 });
 
+test("tells a torrent that waits for the schedule from a paused one", () => {
+  renderTorrent({ state: "scheduled" });
+
+  expect(screen.getByText("Waiting for schedule")).toBeDefined();
+  expect(screen.queryByText("Paused")).toBeNull();
+  expect(screen.queryByTitle("Download speed")).toBeNull();
+});
+
 test("shows only the size while checking the files", () => {
   renderTorrent({ state: "checking" });
 
@@ -81,6 +89,7 @@ test("shows an empty torrent at 0%", () => {
 test.each<[TorrentState, string[]]>([
   ["downloading", ["Pause", "Remove", "Settings"]],
   ["seeding", ["Pause", "Remove", "Settings"]],
+  ["scheduled", ["Pause", "Remove", "Settings"]],
   ["paused", ["Resume", "Remove", "Settings"]],
   ["checking", ["Remove", "Settings"]],
   ["error", ["Remove", "Settings"]],

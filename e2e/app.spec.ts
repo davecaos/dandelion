@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { calls, openApp, torrent } from "./fakeBackend";
+import { calls, openApp, torrent, week } from "./fakeBackend";
 
 test("shows an empty list after the loading animation", async ({ page }) => {
   await openApp(page);
@@ -134,6 +134,134 @@ test("changes the settings of a torrent", async ({ page }) => {
       },
     ],
   ]);
+});
+
+test("changes the preferences by dragging over the schedule", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 600, height: 400 });
+  await openApp(page);
+  const dialog = page.getByRole("dialog", {
+    name: "Preferences (For every torrent)",
+  });
+  const hour = (name: string) => dialog.getByRole("button", { name });
+
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await dialog.getByLabel("When downloads finish").selectOption("sleep");
+  await dialog.getByRole("switch", { name: "Follow a weekly schedule" }).click();
+  await dialog.getByText("Off", { exact: true }).click();
+  await hour("Monday 01:00").hover();
+  await page.mouse.down();
+  await hour("Monday 02:00").hover();
+  await hour("Tuesday 02:00").hover();
+  await page.mouse.up();
+  await hour("Tuesday 03:00").hover();
+  await dialog.getByRole("button", { name: "Save" }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("banner")).toContainText("Put the computer to sleep");
+  const schedule = week("active");
+  schedule[0].fill("off", 1, 3);
+  schedule[1][2] = "off";
+  expect(await calls(page)).toEqual([
+    ["app_settings", {}],
+    [
+      "update_app_settings",
+      { settings: { afterDownloads: "sleep", scheduleEnabled: true, schedule } },
+    ],
+  ]);
+});
+
+test("shows the text of the state the switch is in", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("button", { name: "Preferences" }).click();
+  const toggle = page.getByRole("switch", { name: "Follow a weekly schedule" });
+  const on = toggle.getByText("Enabled");
+  const off = toggle.getByText("Disabled");
+
+  await expect(off).toHaveCSS("opacity", "1");
+  await expect(on).toHaveCSS("opacity", "0");
+  await toggle.click();
+  await expect(on).toHaveCSS("opacity", "1");
+  await expect(off).toHaveCSS("opacity", "0");
+});
+
+test("closes the preferences with Escape without saving them", async ({
+  page,
+}) => {
+  await openApp(page);
+  const dialog = page.getByRole("dialog", { name: "Preferences" });
+  const action = dialog.getByLabel("When downloads finish");
+
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await action.selectOption("quit");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await expect(action).toHaveValue("nothing");
+  expect(await calls(page)).toEqual([
+    ["app_settings", {}],
+    ["app_settings", {}],
+  ]);
+});
+
+test("reports preferences that could not be saved", async ({ page }) => {
+  await openApp(page);
+  const dialog = page.getByRole("dialog", { name: "Preferences" });
+
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await dialog.getByLabel("When downloads finish").selectOption("shutDown");
+  await dialog.getByRole("button", { name: "Save" }).click();
+
+  await expect(page.getByRole("alert")).toContainText("not allowed to shut down");
+  await expect(page.getByRole("banner")).not.toContainText(
+    "When downloads finish",
+  );
+});
+
+test("cancels the countdown with a click and not with the keyboard", async ({
+  page,
+}) => {
+  await openApp(page, {
+    automation: { afterDownloads: "shutDown", secondsLeft: 42, failure: null },
+  });
+  const dialog = page.getByRole("dialog", { name: "Downloads finished" });
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  await expect(dialog).toContainText("Shut down the computer in 42 s");
+
+  for (const key of ["Escape", "Escape", "Space", "Enter"]) {
+    await cancel.focus();
+    await page.keyboard.press(key);
+  }
+  await dialog.getByText("There is nothing left to download").click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  expect(await calls(page)).toEqual([]);
+
+  await cancel.click();
+  await expect(dialog).toBeHidden();
+  expect(await calls(page)).toEqual([["cancel_after_downloads", {}]]);
+});
+
+test("shows a failure in the background until it is dismissed", async ({
+  page,
+}) => {
+  await openApp(page, {
+    automation: {
+      afterDownloads: "shutDown",
+      secondsLeft: null,
+      failure: "not allowed",
+    },
+  });
+  const alert = page.getByRole("alert");
+
+  await expect(alert).toContainText("not allowed");
+  await alert.getByRole("button", { name: "Dismiss" }).click();
+  await page.clock.fastForward(2000);
+
+  await expect(alert).toBeHidden();
 });
 
 for (const viewport of [

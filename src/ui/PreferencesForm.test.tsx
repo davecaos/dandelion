@@ -1,0 +1,156 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import type { AppSettings, SlotMode } from "../api";
+import PreferencesForm from "./PreferencesForm";
+
+afterEach(cleanup);
+
+function week(mode: SlotMode): SlotMode[][] {
+  return Array.from({ length: 7 }, () => Array<SlotMode>(24).fill(mode));
+}
+
+function renderForm(settings: Partial<AppSettings> = {}) {
+  const onSave = vi.fn<(settings: AppSettings) => void>();
+  const onCancel = vi.fn();
+  render(
+    <PreferencesForm
+      settings={{
+        afterDownloads: "nothing",
+        scheduleEnabled: true,
+        schedule: week("active"),
+        ...settings,
+      }}
+      onCancel={onCancel}
+      onSave={onSave}
+    />,
+  );
+  const user = userEvent.setup();
+  return {
+    user,
+    onCancel,
+    onSave,
+    async savedSchedule() {
+      await user.click(button("Save"));
+      return onSave.mock.lastCall![0].schedule;
+    },
+  };
+}
+
+function button(name: string) {
+  return screen.getByRole("button", { name });
+}
+
+function cell() {
+  return screen.queryByRole("button", { name: /^Monday 00:00/ });
+}
+
+test("saves what to do when the downloads finish", async () => {
+  const { user, onSave } = renderForm();
+
+  await user.selectOptions(
+    screen.getByLabelText("When downloads finish"),
+    "Shut down the computer",
+  );
+  await user.click(button("Save"));
+
+  expect(onSave).toHaveBeenCalledExactlyOnceWith({
+    afterDownloads: "shutDown",
+    scheduleEnabled: true,
+    schedule: week("active"),
+  });
+});
+
+test("folds the week without turning the schedule off", async () => {
+  const { user, onSave } = renderForm({ schedule: week("off") });
+  expect(cell()).not.toBeNull();
+
+  await user.click(button("Follow a weekly schedule"));
+  expect(cell()).toBeNull();
+  await user.click(button("Save"));
+
+  expect(onSave.mock.lastCall![0].scheduleEnabled).toBe(true);
+});
+
+test("turns the schedule on and off, and keeps the hours", async () => {
+  const { user, onSave } = renderForm({
+    scheduleEnabled: false,
+    schedule: week("off"),
+  });
+  const toggle = screen.getByRole("switch", {
+    name: "Follow a weekly schedule",
+  });
+  expect(cell()).toBeNull();
+
+  await user.click(toggle);
+  expect(cell()).not.toBeNull();
+  await user.click(button("Save"));
+  await user.click(toggle);
+  expect(cell()).toBeNull();
+  await user.click(button("Save"));
+
+  expect(onSave.mock.calls.map(([settings]) => settings)).toEqual([
+    { afterDownloads: "nothing", scheduleEnabled: true, schedule: week("off") },
+    { afterDownloads: "nothing", scheduleEnabled: false, schedule: week("off") },
+  ]);
+});
+
+test("paints the whole week", async () => {
+  const { user, savedSchedule } = renderForm({ schedule: week("off") });
+
+  await user.click(button("The whole week"));
+
+  expect(await savedSchedule()).toEqual(week("active"));
+});
+
+test("paints one hour with the chosen mode", async () => {
+  const { user, savedSchedule } = renderForm();
+
+  await user.click(screen.getByLabelText("Off"));
+  await user.click(button("Tuesday 13:00, Active"));
+
+  const expected = week("active");
+  expected[1][13] = "off";
+  expect(await savedSchedule()).toEqual(expected);
+});
+
+test("paints a whole day, one hour of every day and every afternoon", async () => {
+  const { user, savedSchedule } = renderForm();
+
+  await user.click(screen.getByLabelText("Downloading"));
+  await user.click(button("All Sunday"));
+  await user.click(screen.getByLabelText("Seeding"));
+  await user.click(button("Every day at 05:00"));
+  await user.click(screen.getByLabelText("Off"));
+  await user.click(button("Every day after noon"));
+
+  const expected = week("active");
+  expected[6].fill("downloading");
+  expected.forEach((hours) => {
+    hours[5] = "seeding";
+    hours.fill("off", 12);
+  });
+  expect(await savedSchedule()).toEqual(expected);
+});
+
+test("paints the hours the pointer is dragged over", async () => {
+  const { user, savedSchedule } = renderForm();
+  await user.click(screen.getByLabelText("Off"));
+
+  fireEvent.pointerDown(button("Monday 01:00, Active"));
+  fireEvent.pointerEnter(button("Monday 02:00, Active"), { buttons: 1 });
+  fireEvent.pointerEnter(button("Monday 03:00, Active"), { buttons: 0 });
+
+  const expected = week("active");
+  expected[0].fill("off", 1, 3);
+  expect(await savedSchedule()).toEqual(expected);
+});
+
+test("cancels without saving", async () => {
+  const { user, onSave, onCancel } = renderForm();
+
+  await user.click(button("Cancel"));
+
+  expect(onCancel).toHaveBeenCalledOnce();
+  expect(onSave).not.toHaveBeenCalled();
+});

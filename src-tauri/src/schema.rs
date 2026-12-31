@@ -15,3 +15,10 @@ diesel::table! {
         settings -> Text,
     }
 }
+
+diesel::table! {
+    app_settings (id) {
+        id -> Integer,
+        settings -> Text,
+    }
+}

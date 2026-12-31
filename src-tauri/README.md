@@ -20,8 +20,11 @@ React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqb
 | `src/schema.rs`     | The tables and columns, as Diesel sees them.                                         |
 | `migrations/`       | The SQL that creates and changes the tables.                                         |
 | `src/settings.rs`   | The settings of a torrent and the rules they must follow.                            |
+| `src/automation.rs` | The preferences of the app, the weekly schedule, and when the downloads count as finished. |
+| `src/power.rs`, `src/power/` | Quits the app, puts the computer to sleep or shuts it down. There is one file for each system, and only the one for the current system is compiled. |
 | `src/file_kind.rs`  | Tells the type of a file from its extension.                                         |
 | `tauri.conf.json`   | App name, window size, icons and build commands.                                     |
+| `Info.plist`, `Entitlements.plist` | What macOS needs to let the app ask for permission to shut down.      |
 | `capabilities/`     | What the UI may do with Tauri and its plugins, such as opening the file dialog.      |
 
 ### Two sources of truth
@@ -32,6 +35,17 @@ React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqb
 When the app starts, `AppState::new` reads the database and loads every torrent into the session, which checks the files already on disk. A torrent that cannot be loaded stays in the list as an error, and the others go on.
 
 `list` joins both into `TorrentView`, which is what the UI receives once a second. A torrent is identified everywhere by its info hash.
+
+### The schedule and the end of the downloads
+
+A thread started in `lib.rs` calls `AppState::tick` once a second. It does two things:
+
+- **Applies the schedule.** `reconcile` pauses or resumes each torrent in the session. The `paused` column is only what the user chose, so a torrent that is paused in the session and not in the database is waiting for the schedule, and the UI gets it as `scheduled`.
+- **Notices that the downloads finished.** `Batch` remembers which torrents were unfinished. When none is left and at least one finished, it counts down a minute and then `power::run` does what the user chose.
+
+Anything that pauses, resumes, reloads or removes a torrent holds the `changing` lock, so that `tick` never sees one halfway.
+
+To try quitting, sleeping or shutting down, remember that `power::run` really does it. Tests must not call it.
 
 ## Adding a command
 
@@ -72,6 +86,7 @@ The app's own commands need no entry in `capabilities/`. A plugin function calle
 ### Changing what is stored
 
 - For a new setting of a torrent, add an `Option` field to `TorrentSettings`. Settings are stored as JSON, and rows saved before the field existed read as `None`.
+- For a new preference of the whole app, add a field to `AppSettings`. It is stored as JSON too, and a missing field takes its default value.
 - For anything else, write a migration. They are built into the app, and `Db::open` applies the missing ones in order.
 
 To add a column, for example:

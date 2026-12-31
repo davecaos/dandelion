@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   FileArrowDownIcon,
+  GearSixIcon,
   PlusIcon,
   WarningCircleIcon,
   XIcon,
@@ -8,17 +9,29 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   addTorrent,
+  appSettings,
+  automationStatus,
+  cancelAfterDownloads,
   listTorrents,
   pauseTorrent,
   removeTorrent,
   resumeTorrent,
   revealTorrent,
   torrentOptions,
+  updateAppSettings,
   updateTorrentSettings,
 } from "./api";
-import type { Torrent, TorrentOptions } from "./api";
+import type {
+  AppSettings,
+  AutomationStatus,
+  Torrent,
+  TorrentOptions,
+} from "./api";
 import Dialog from "./components/Dialog";
 import Header from "./components/Header";
+import { AFTER_DOWNLOADS_LABELS } from "./ui/afterDownloads";
+import Countdown from "./ui/Countdown";
+import PreferencesForm from "./ui/PreferencesForm";
 import RemoveForm from "./ui/RemoveForm";
 import SettingsForm from "./ui/SettingsForm";
 import Splash from "./ui/Splash";
@@ -35,17 +48,27 @@ function fileName(path: string) {
 
 function App() {
   const [torrents, setTorrents] = useState<Torrent[]>([]);
+  const [automation, setAutomation] = useState<AutomationStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [editing, setEditing] = useState<{
     torrent: Torrent;
     options: TorrentOptions;
   } | null>(null);
+  const [preferences, setPreferences] = useState<AppSettings | null>(null);
   const [removing, setRemoving] = useState<Torrent | null>(null);
 
   async function refresh() {
     try {
-      setTorrents(await listTorrents());
+      const [list, status] = await Promise.all([
+        listTorrents(),
+        automationStatus(),
+      ]);
+      setTorrents(list);
+      setAutomation(status);
+      if (status.failure !== null) {
+        setError(status.failure);
+      }
     } catch (cause) {
       setError(String(cause));
     }
@@ -93,6 +116,10 @@ function App() {
     setEditing({ torrent, options: await torrentOptions(torrent.infoHash) });
   }
 
+  async function openPreferences() {
+    setPreferences(await appSettings());
+  }
+
   if (!ready) {
     return <Splash />;
   }
@@ -103,14 +130,32 @@ function App() {
         icon={<img src={dandelionIcon} alt="" width={40} height={40} />}
         title="Dandelion"
         actions={
-          <button
-            className="p-2"
-            onClick={() => run(chooseTorrents)}
-            title="Add torrent"
-            aria-label="Add torrent"
-          >
-            <PlusIcon size={20} weight="bold" />
-          </button>
+          <div className="flex min-w-0 items-center gap-2 pl-4">
+            {automation !== null && automation.afterDownloads !== "nothing" && (
+              <p className="mr-2 text-right text-sm opacity-70">
+                When downloads finish:{" "}
+                <span className="inline-block">
+                  {AFTER_DOWNLOADS_LABELS[automation.afterDownloads]}
+                </span>
+              </p>
+            )}
+            <button
+              className="p-2"
+              onClick={() => run(openPreferences)}
+              title="Preferences"
+              aria-label="Preferences"
+            >
+              <GearSixIcon size={20} weight="bold" />
+            </button>
+            <button
+              className="p-2"
+              onClick={() => run(chooseTorrents)}
+              title="Add torrent"
+              aria-label="Add torrent"
+            >
+              <PlusIcon size={20} weight="bold" />
+            </button>
+          </div>
         }
       />
       {error !== null && (
@@ -178,6 +223,33 @@ function App() {
                 updateTorrentSettings(editing.torrent.infoHash, settings),
               );
             }}
+          />
+        </Dialog>
+      )}
+      {preferences !== null && (
+        <Dialog
+          title="Preferences (For every torrent)"
+          onClose={() => setPreferences(null)}
+        >
+          <PreferencesForm
+            settings={preferences}
+            onCancel={() => setPreferences(null)}
+            onSave={(settings) => {
+              setPreferences(null);
+              run(() => updateAppSettings(settings));
+            }}
+          />
+        </Dialog>
+      )}
+      {automation !== null && automation.secondsLeft !== null && (
+        <Dialog
+          title="Downloads finished"
+          subtitle="There is nothing left to download"
+        >
+          <Countdown
+            action={automation.afterDownloads}
+            secondsLeft={automation.secondsLeft}
+            onCancel={() => run(cancelAfterDownloads)}
           />
         </Dialog>
       )}

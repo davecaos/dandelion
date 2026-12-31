@@ -1,6 +1,11 @@
+use std::time::Instant;
+
 use anyhow::Context;
+use tauri::async_runtime::spawn_blocking;
 use tauri::State;
 
+use crate::automation::{AppSettings, AutomationStatus, Slot};
+use crate::power;
 use crate::settings::TorrentSettings;
 use crate::torrents::{to_message, AppState, TorrentOptions, TorrentView};
 
@@ -16,13 +21,16 @@ pub async fn list_torrents(state: State<'_, AppState>) -> Result<Vec<TorrentView
 
 #[tauri::command]
 pub async fn pause_torrent(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
-    state.set_paused(&info_hash, true).await.map_err(to_message)
+    state
+        .set_paused(&info_hash, true, Slot::now())
+        .await
+        .map_err(to_message)
 }
 
 #[tauri::command]
 pub async fn resume_torrent(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
     state
-        .set_paused(&info_hash, false)
+        .set_paused(&info_hash, false, Slot::now())
         .await
         .map_err(to_message)
 }
@@ -66,4 +74,33 @@ pub async fn update_torrent_settings(
         .update_settings(&info_hash, settings)
         .await
         .map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn app_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
+    state.app_settings().map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn update_app_settings(
+    settings: AppSettings,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let action = settings.after_downloads;
+    spawn_blocking(move || power::check(action))
+        .await
+        .map_err(|error| error.to_string())?
+        .and_then(|()| state.set_app_settings(&settings))
+        .map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn automation_status(state: State<'_, AppState>) -> Result<AutomationStatus, String> {
+    state.automation_status(Instant::now()).map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn cancel_after_downloads(state: State<'_, AppState>) -> Result<(), String> {
+    state.cancel_countdown();
+    Ok(())
 }

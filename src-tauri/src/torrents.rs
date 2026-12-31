@@ -3,7 +3,8 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use anyhow::{bail, ensure, Context};
 use librqbit::dht::Id20;
@@ -12,7 +13,9 @@ use librqbit::{
     ListenerOptions, ManagedTorrent, Session, SessionOptions, TorrentStats, TorrentStatsState,
 };
 use serde::Serialize;
+use tauri::async_runtime;
 
+use crate::automation::{AppSettings, AutomationStatus, Batch, Progress, Slot, Step};
 use crate::db::{Db, StoredTorrent};
 use crate::file_kind::FileKind;
 use crate::settings::TorrentSettings;
@@ -28,6 +31,8 @@ enum TorrentState {
     Checking,
     Downloading,
     Seeding,
+    /// Waiting for the schedule to let it run.
+    Scheduled,
     Paused,
     Error,
 }
@@ -65,7 +70,7 @@ impl TorrentView {
     fn new(stored: StoredTorrent, kind: FileKind, stats: Result<TorrentStats, String>) -> Self {
         let (state, total_bytes, progress_bytes, error, live) = match stats {
             Ok(stats) => (
-                torrent_state(&stats),
+                torrent_state(&stats, stored.paused),
                 stats.total_bytes,
                 stats.progress_bytes,
                 stats.error,
@@ -98,13 +103,24 @@ impl TorrentView {
     }
 }
 
-fn torrent_state(stats: &TorrentStats) -> TorrentState {
+fn torrent_state(stats: &TorrentStats, paused_by_user: bool) -> TorrentState {
     match stats.state {
         TorrentStatsState::Initializing { .. } => TorrentState::Checking,
-        TorrentStatsState::Paused => TorrentState::Paused,
+        TorrentStatsState::Paused if paused_by_user => TorrentState::Paused,
+        TorrentStatsState::Paused => TorrentState::Scheduled,
         TorrentStatsState::Live if stats.finished => TorrentState::Seeding,
         TorrentStatsState::Live => TorrentState::Downloading,
         TorrentStatsState::Error => TorrentState::Error,
+    }
+}
+
+fn progress(stats: &TorrentStats, paused_by_user: bool) -> Progress {
+    match stats.state {
+        _ if paused_by_user => Progress::Stopped,
+        TorrentStatsState::Error => Progress::Stopped,
+        TorrentStatsState::Initializing { .. } => Progress::Checking,
+        _ if stats.finished => Progress::Finished,
+        _ => Progress::Unfinished,
     }
 }
 
@@ -138,6 +154,11 @@ pub struct AppState {
     session: Arc<Session>,
     db: Db,
     restore_errors: HashMap<String, String>,
+    /// Held while torrents are paused, resumed, reloaded or removed, so that `tick` never sees
+    /// one halfway.
+    changing: async_runtime::Mutex<()>,
+    batch: Mutex<Batch>,
+    failure: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -173,6 +194,9 @@ impl AppState {
             session,
             db,
             restore_errors,
+            changing: async_runtime::Mutex::default(),
+            batch: Mutex::default(),
+            failure: Mutex::default(),
         })
     }
 
@@ -241,17 +265,95 @@ impl AppState {
         Ok(views)
     }
 
-    pub async fn set_paused(&self, info_hash: &str, paused: bool) -> anyhow::Result<()> {
+    pub async fn set_paused(
+        &self,
+        info_hash: &str,
+        paused: bool,
+        slot: Slot,
+    ) -> anyhow::Result<()> {
+        let _changing = self.changing.lock().await;
         let handle = self.loaded_handle(info_hash)?;
-        if paused {
-            self.session.pause(&handle).await?;
-        } else {
-            self.session.unpause(&handle).await?;
+        self.db.set_paused(info_hash, paused)?;
+        let settings = self.db.app_settings()?;
+        self.reconcile(&handle, &handle.stats(), paused, &settings, slot)
+            .await
+    }
+
+    /// Applies the schedule to every torrent, and tells what to do about the end of the downloads.
+    /// It has to be called every second.
+    pub async fn tick(&self, slot: Slot, now: Instant) -> anyhow::Result<Step> {
+        let _changing = self.changing.lock().await;
+        let settings = self.db.app_settings()?;
+        let mut torrents = Vec::new();
+        for stored in self.db.list()? {
+            let Some(handle) = self.handle(&stored.info_hash)? else {
+                continue;
+            };
+            let stats = handle.stats();
+            if let Err(error) = self
+                .reconcile(&handle, &stats, stored.paused, &settings, slot)
+                .await
+            {
+                self.report(error.context(format!("applying the schedule to {}", stored.name)));
+            }
+            torrents.push((stored.info_hash, progress(&stats, stored.paused)));
         }
-        self.db.set_paused(info_hash, paused)
+        Ok(self.batch().update(torrents, settings.after_downloads, now))
+    }
+
+    /// Pauses or resumes a torrent if it is not as the user and the schedule want it. One that is
+    /// being checked is left for the next `tick`, because whether it is finished is not known yet.
+    async fn reconcile(
+        &self,
+        handle: &Arc<ManagedTorrent>,
+        stats: &TorrentStats,
+        paused_by_user: bool,
+        settings: &AppSettings,
+        slot: Slot,
+    ) -> anyhow::Result<()> {
+        let runs = !paused_by_user && settings.allows(slot, stats.finished);
+        match stats.state {
+            TorrentStatsState::Live if !runs => self.session.pause(handle).await,
+            TorrentStatsState::Paused if runs => self.session.unpause(handle).await,
+            _ => Ok(()),
+        }
+    }
+
+    pub fn app_settings(&self) -> anyhow::Result<AppSettings> {
+        self.db.app_settings()
+    }
+
+    pub fn set_app_settings(&self, settings: &AppSettings) -> anyhow::Result<()> {
+        self.db.set_app_settings(settings)
+    }
+
+    pub fn automation_status(&self, now: Instant) -> anyhow::Result<AutomationStatus> {
+        Ok(AutomationStatus {
+            after_downloads: self.db.app_settings()?.after_downloads,
+            seconds_left: self.batch().seconds_left(now),
+            failure: self.failure().take(),
+        })
+    }
+
+    pub fn cancel_countdown(&self) {
+        self.batch().cancel_countdown();
+    }
+
+    /// Shows an error of something the user did not start.
+    pub fn report(&self, error: anyhow::Error) {
+        *self.failure() = Some(to_message(error));
+    }
+
+    fn batch(&self) -> MutexGuard<'_, Batch> {
+        self.batch.lock().expect("batch mutex poisoned")
+    }
+
+    fn failure(&self) -> MutexGuard<'_, Option<String>> {
+        self.failure.lock().expect("failure mutex poisoned")
     }
 
     pub async fn remove(&self, info_hash: &str, delete_files: bool) -> anyhow::Result<()> {
+        let _changing = self.changing.lock().await;
         let mut files = Vec::new();
         if let Some(handle) = self.handle(info_hash)? {
             if delete_files {
@@ -313,6 +415,7 @@ impl AppState {
         info_hash: &str,
         settings: TorrentSettings,
     ) -> anyhow::Result<()> {
+        let _changing = self.changing.lock().await;
         let handle = self.loaded_handle(info_hash)?;
         let file_count = handle.with_metadata(|metadata| metadata.file_infos.len())?;
         settings.validate(file_count)?;
@@ -387,6 +490,7 @@ mod tests {
     use librqbit::{create_torrent, spawn_utils::BlockingSpawner, CreateTorrentOptions};
 
     use super::*;
+    use crate::automation::{AfterDownloads, SlotMode};
 
     fn stored() -> StoredTorrent {
         StoredTorrent {
@@ -412,21 +516,63 @@ mod tests {
 
     #[test]
     fn maps_session_states_to_the_states_shown_in_the_list() {
+        const BY_USER: bool = true;
+        let checking = TorrentStatsState::Initializing { paused: false };
         let cases = [
+            (checking, false, !BY_USER, TorrentState::Checking),
             (
-                TorrentStatsState::Initializing { paused: false },
+                TorrentStatsState::Live,
                 false,
-                TorrentState::Checking,
+                !BY_USER,
+                TorrentState::Downloading,
             ),
-            (TorrentStatsState::Live, false, TorrentState::Downloading),
-            (TorrentStatsState::Live, true, TorrentState::Seeding),
-            (TorrentStatsState::Paused, false, TorrentState::Paused),
-            (TorrentStatsState::Paused, true, TorrentState::Paused),
-            (TorrentStatsState::Error, false, TorrentState::Error),
+            (
+                TorrentStatsState::Live,
+                true,
+                !BY_USER,
+                TorrentState::Seeding,
+            ),
+            (
+                TorrentStatsState::Paused,
+                false,
+                BY_USER,
+                TorrentState::Paused,
+            ),
+            (
+                TorrentStatsState::Paused,
+                true,
+                BY_USER,
+                TorrentState::Paused,
+            ),
+            (
+                TorrentStatsState::Paused,
+                false,
+                !BY_USER,
+                TorrentState::Scheduled,
+            ),
+            (
+                TorrentStatsState::Error,
+                false,
+                !BY_USER,
+                TorrentState::Error,
+            ),
         ];
-        for (state, finished, expected) in cases {
-            assert_eq!(torrent_state(&stats(state, finished)), expected);
+        for (state, finished, paused, expected) in cases {
+            assert_eq!(torrent_state(&stats(state, finished), paused), expected);
         }
+    }
+
+    #[test]
+    fn a_torrent_waiting_for_the_schedule_is_still_unfinished() {
+        let waiting = stats(TorrentStatsState::Paused, false);
+        let failed = stats(TorrentStatsState::Error, false);
+        let checking = stats(TorrentStatsState::Initializing { paused: false }, false);
+
+        assert_eq!(progress(&waiting, false), Progress::Unfinished);
+        assert_eq!(progress(&waiting, true), Progress::Stopped);
+        assert_eq!(progress(&failed, false), Progress::Stopped);
+        assert_eq!(progress(&checking, false), Progress::Checking);
+        assert_eq!(progress(&checking, true), Progress::Stopped);
     }
 
     #[test]
@@ -493,6 +639,9 @@ mod tests {
             session,
             db: Db::open(Path::new(":memory:")).unwrap(),
             restore_errors: HashMap::new(),
+            changing: async_runtime::Mutex::default(),
+            batch: Mutex::default(),
+            failure: Mutex::default(),
         }
     }
 
@@ -639,13 +788,139 @@ mod tests {
             let stored_as_paused = || show.state.db.list().unwrap()[0].paused;
             assert_eq!(show.view().state, TorrentState::Seeding);
 
-            show.state.set_paused(&show.info_hash, true).await.unwrap();
+            show.state
+                .set_paused(&show.info_hash, true, Slot::now())
+                .await
+                .unwrap();
             assert_eq!(show.view().state, TorrentState::Paused);
             assert!(stored_as_paused());
 
-            show.state.set_paused(&show.info_hash, false).await.unwrap();
+            show.state
+                .set_paused(&show.info_hash, false, Slot::now())
+                .await
+                .unwrap();
             assert_eq!(show.view().state, TorrentState::Seeding);
             assert!(!stored_as_paused());
+        });
+    }
+
+    fn schedule(mode: SlotMode) -> AppSettings {
+        AppSettings {
+            after_downloads: AfterDownloads::Quit,
+            schedule_enabled: true,
+            schedule: [[mode; 24]; 7],
+        }
+    }
+
+    async fn tick(state: &AppState) -> Step {
+        state.tick(Slot::now(), Instant::now()).await.unwrap()
+    }
+
+    #[test]
+    fn follows_the_schedule_without_forgetting_what_the_user_paused() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("schedule").await;
+            let state = &show.state;
+            let set_paused = |paused| state.set_paused(&show.info_hash, paused, Slot::now());
+
+            state
+                .set_app_settings(&schedule(SlotMode::Downloading))
+                .unwrap();
+            tick(state).await;
+            assert_eq!(show.view().state, TorrentState::Scheduled);
+            tick(state).await;
+            assert_eq!(
+                state.automation_status(Instant::now()).unwrap().failure,
+                None
+            );
+
+            set_paused(true).await.unwrap();
+            assert_eq!(show.view().state, TorrentState::Paused);
+            set_paused(false).await.unwrap();
+            assert_eq!(show.view().state, TorrentState::Scheduled);
+
+            state
+                .set_app_settings(&schedule(SlotMode::Seeding))
+                .unwrap();
+            tick(state).await;
+            assert_eq!(show.view().state, TorrentState::Seeding);
+
+            set_paused(true).await.unwrap();
+            tick(state).await;
+            assert_eq!(show.view().state, TorrentState::Paused);
+        });
+    }
+
+    #[test]
+    fn counts_down_when_the_last_missing_file_is_there() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("countdown").await;
+            let state = &show.state;
+            let seconds_left = || {
+                let status = state.automation_status(Instant::now()).unwrap();
+                status.seconds_left
+            };
+            state.set_app_settings(&schedule(SlotMode::Active)).unwrap();
+            assert_eq!(tick(state).await, Step::Wait);
+
+            let missing = show.dir.join("show/1.mkv");
+            let content = std::fs::read(&missing).unwrap();
+            std::fs::write(&missing, vec![0; content.len()]).unwrap();
+            let recheck = async |download_limit| {
+                let settings = TorrentSettings {
+                    download_limit: NonZeroU32::new(download_limit),
+                    ..Default::default()
+                };
+                state
+                    .update_settings(&show.info_hash, settings)
+                    .await
+                    .unwrap();
+                show.handle().wait_until_initialized().await.unwrap();
+            };
+            recheck(PIECE).await;
+            assert_eq!(show.view().state, TorrentState::Downloading);
+            assert_eq!(tick(state).await, Step::Wait);
+            assert_eq!(seconds_left(), None);
+
+            std::fs::write(&missing, content).unwrap();
+            recheck(2 * PIECE).await;
+            assert_eq!(tick(state).await, Step::CountdownStarted);
+            assert_eq!(seconds_left(), Some(60));
+
+            state.cancel_countdown();
+            assert_eq!(tick(state).await, Step::Wait);
+            assert_eq!(seconds_left(), None);
+        });
+    }
+
+    #[test]
+    fn applies_the_schedule_even_if_another_torrent_could_not_be_restored() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("unrestored").await;
+            let broken = StoredTorrent {
+                info_hash: "a".repeat(40),
+                ..stored()
+            };
+            show.state.db.insert(&broken, b"broken").unwrap();
+            show.state
+                .set_app_settings(&schedule(SlotMode::Off))
+                .unwrap();
+
+            assert_eq!(tick(&show.state).await, Step::Wait);
+
+            assert!(show.handle().is_paused());
+        });
+    }
+
+    #[test]
+    fn reports_a_background_failure_once() {
+        tauri::async_runtime::block_on(async {
+            let state = offline_state(&std::env::temp_dir()).await;
+            state.report(anyhow::anyhow!("no permission").context("shutting down"));
+
+            let failure = || state.automation_status(Instant::now()).unwrap().failure;
+            assert_eq!(failure().as_deref(), Some("shutting down: no permission"));
+            assert_eq!(failure(), None);
         });
     }
 
@@ -747,7 +1022,10 @@ mod tests {
             let view = state.list().unwrap().remove(0);
             assert_eq!(view.state, TorrentState::Error);
             assert_eq!(view.error.as_deref(), Some("could not be loaded"));
-            assert!(state.set_paused(&info_hash, true).await.is_err());
+            assert!(state
+                .set_paused(&info_hash, true, Slot::now())
+                .await
+                .is_err());
 
             assert!(state.remove(&info_hash, true).await.is_err());
             assert_eq!(state.list().unwrap().len(), 1);

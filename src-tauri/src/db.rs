@@ -10,10 +10,12 @@ use diesel::sql_types::BigInt;
 use diesel::sqlite::Sqlite;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
-use crate::schema::{torrent_settings, torrents};
+use crate::automation::AppSettings;
+use crate::schema::{app_settings, torrent_settings, torrents};
 use crate::settings::TorrentSettings;
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
+const APP_SETTINGS_ID: i32 = 1;
 
 #[derive(Debug, PartialEq, Queryable, Selectable)]
 #[diesel(table_name = torrents)]
@@ -112,6 +114,34 @@ impl Db {
         Ok(())
     }
 
+    pub fn app_settings(&self) -> anyhow::Result<AppSettings> {
+        let json: Option<String> = app_settings::table
+            .find(APP_SETTINGS_ID)
+            .select(app_settings::settings)
+            .first(&mut *self.conn())
+            .optional()
+            .context("reading the preferences")?;
+        match json {
+            Some(json) => serde_json::from_str(&json).context("reading the preferences"),
+            None => Ok(AppSettings::default()),
+        }
+    }
+
+    pub fn set_app_settings(&self, settings: &AppSettings) -> anyhow::Result<()> {
+        let json = serde_json::to_string(settings)?;
+        diesel::insert_into(app_settings::table)
+            .values((
+                app_settings::id.eq(APP_SETTINGS_ID),
+                app_settings::settings.eq(&json),
+            ))
+            .on_conflict(app_settings::id)
+            .do_update()
+            .set(app_settings::settings.eq(&json))
+            .execute(&mut *self.conn())
+            .context("saving the preferences")?;
+        Ok(())
+    }
+
     fn conn(&self) -> MutexGuard<'_, SqliteConnection> {
         self.conn.lock().expect("database mutex poisoned")
     }
@@ -146,6 +176,7 @@ mod tests {
     use diesel_migrations::FileBasedMigrations;
 
     use super::*;
+    use crate::automation::{AfterDownloads, SlotMode};
 
     fn memory_db() -> Db {
         Db::open(Path::new(":memory:")).unwrap()
@@ -249,6 +280,39 @@ mod tests {
 
         assert_eq!(db.settings("aaaa").unwrap(), TorrentSettings::default());
         assert!(db.set_settings("bbbb", &settings).is_err());
+    }
+
+    #[test]
+    fn stores_the_preferences() {
+        let db = memory_db();
+        assert_eq!(db.app_settings().unwrap(), AppSettings::default());
+
+        let mut settings = AppSettings {
+            after_downloads: AfterDownloads::Sleep,
+            schedule_enabled: true,
+            ..Default::default()
+        };
+        settings.schedule[6][23] = SlotMode::Off;
+        db.set_app_settings(&settings).unwrap();
+        assert_eq!(db.app_settings().unwrap(), settings);
+
+        settings.after_downloads = AfterDownloads::Quit;
+        db.set_app_settings(&settings).unwrap();
+        assert_eq!(db.app_settings().unwrap(), settings);
+    }
+
+    #[test]
+    fn fails_to_read_broken_preferences() {
+        let db = memory_db();
+        diesel::insert_into(app_settings::table)
+            .values((
+                app_settings::id.eq(APP_SETTINGS_ID),
+                app_settings::settings.eq("{ broken"),
+            ))
+            .execute(&mut *db.conn())
+            .unwrap();
+
+        assert!(db.app_settings().is_err());
     }
 
     #[test]
@@ -356,6 +420,7 @@ mod tests {
         assert_eq!(db.list().unwrap(), [paused]);
         assert_eq!(db.torrent_file("aaaa").unwrap(), b"file");
         assert_eq!(db.settings("aaaa").unwrap(), some_settings());
+        assert_eq!(db.app_settings().unwrap(), AppSettings::default());
         assert!(!db.conn().has_pending_migration(MIGRATIONS).unwrap());
     }
 

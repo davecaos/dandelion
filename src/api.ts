@@ -4,6 +4,7 @@ export type TorrentState =
   | "checking"
   | "downloading"
   | "seeding"
+  | "scheduled"
   | "paused"
   | "error";
 
@@ -51,6 +52,25 @@ export interface TorrentOptions {
   files: TorrentFile[];
 }
 
+export type AfterDownloads = "nothing" | "quit" | "sleep" | "shutDown";
+
+export type SlotMode = "active" | "downloading" | "seeding" | "off";
+
+export interface AppSettings {
+  afterDownloads: AfterDownloads;
+  scheduleEnabled: boolean;
+  /** By day, starting on Monday, and then by hour, in local time. */
+  schedule: SlotMode[][];
+}
+
+export interface AutomationStatus {
+  afterDownloads: AfterDownloads;
+  /** Until the action is done. `null` when there is no countdown. */
+  secondsLeft: number | null;
+  /** Something that went wrong in the background. Each failure is reported once. */
+  failure: string | null;
+}
+
 export function listTorrents(): Promise<Torrent[]> {
   return invoke("list_torrents");
 }
@@ -87,4 +107,20 @@ export function updateTorrentSettings(
   settings: TorrentSettings,
 ): Promise<void> {
   return invoke("update_torrent_settings", { infoHash, settings });
+}
+
+export function appSettings(): Promise<AppSettings> {
+  return invoke("app_settings");
+}
+
+export function updateAppSettings(settings: AppSettings): Promise<void> {
+  return invoke("update_app_settings", { settings });
+}
+
+export function automationStatus(): Promise<AutomationStatus> {
+  return invoke("automation_status");
+}
+
+export function cancelAfterDownloads(): Promise<void> {
+  return invoke("cancel_after_downloads");
 }

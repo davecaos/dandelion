@@ -25,11 +25,13 @@ There are no installers for Windows or Linux yet, but you can [build the app](#b
 
 - Add one or more `.torrent` files from a file dialog.
 - Every torrent downloads at the same time; there is no queue.
-- A live list with progress, state (checking files, downloading, seeding, paused or error), size, download and upload speed, connected peers and time left.
+- A live list with progress, state (checking files, downloading, seeding, waiting for schedule, paused or error), size, download and upload speed, connected peers and time left.
 - An icon on each torrent for the type of file it is: folder, video, audio, image, document, archive or disk image.
 - Click a torrent to show its files in the folder they download to.
 - Pause, resume and remove a torrent. Removing asks whether to delete the downloaded files too.
 - Settings for each torrent: a download limit, an upload limit and which files to download.
+- A weekly schedule for all torrents: for each hour, download and seed, only download, only seed, or neither. Turning it off keeps the hours you chose.
+- When the downloads finish, Dandelion can quit, put the computer to sleep or shut it down. It gives you a minute to cancel.
 - The list is saved in a local SQLite database and restored when the app starts. Paused torrents stay paused.
 
 ## Stack
@@ -103,6 +105,8 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 - `src-tauri/migrations/`: the changes to the database, applied when the app starts.
 - `src-tauri/src/file_kind.rs`: the type of a file, from its extension.
 - `src-tauri/src/settings.rs`: the settings of a torrent and their limits.
+- `src-tauri/src/automation.rs`: the weekly schedule, and when the downloads count as finished.
+- `src-tauri/src/power.rs`: quitting, sleeping and shutting down.
 - `src-tauri/src/torrents.rs`: the librqbit session and everything done with a torrent.
 - `src/`: the React UI. It asks for the list once a second. [Its README](src/README.md) explains how it is built and how to add components.
 - `src/components/`: the generic components, which know nothing about torrents.
@@ -119,4 +123,10 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 - Changing the speed limit of a torrent checks its files again before it goes on.
 - Files that are not chosen still appear in the folder, empty or partly downloaded.
 - The app listens for peers on the first free TCP port from 4240 to 4259 and asks the router to forward it over UPnP.
+- The schedule does not open Dandelion or wake the computer. If the computer goes to sleep because nobody is using it, the downloads stop.
+- The action for when the downloads finish needs at least one to finish while the app is open. It does not wait for seeding, or for torrents that are paused or have an error, but it does wait for those the schedule is holding back.
+- On macOS, shutting down needs permission to control System Events. macOS asks for it when you choose that option, and may ask again after an update, because the app is not signed with an Apple Developer ID.
+- A shutdown is a normal one, so another app with unsaved changes can stop it.
+- On Windows, sleeping does not work on computers with Modern Standby, which includes many recent laptops. Dandelion tells you when you save that option.
+- On Linux, sleeping and shutting down need systemd, and a user who can do it without a password. Dandelion tells you when you save that option.
 - It has only been tested on macOS.

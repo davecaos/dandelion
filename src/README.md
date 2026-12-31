@@ -12,7 +12,12 @@ App.tsx                     state, errors, and what each action does
 │   └── components/Row.tsx
 └── components/Dialog.tsx
     ├── ui/RemoveForm.tsx   whether to delete the downloaded files too
-    └── ui/SettingsForm.tsx speed limits and files of a torrent
+    ├── ui/SettingsForm.tsx speed limits and files of a torrent
+    ├── ui/PreferencesForm.tsx  what to do when the downloads finish
+    │   ├── components/Switch.tsx
+    │   ├── ui/ScheduleGrid.tsx the weekly schedule
+    │   └── ui/ModePicker.tsx   the mode to paint the hours with
+    └── ui/Countdown.tsx    the minute to cancel before that is done
 ```
 
 | File          | What it is for                                                             |
@@ -27,7 +32,7 @@ App.tsx                     state, errors, and what each action does
 
 Data goes one way:
 
-1. `App` asks Rust for the list once a second and keeps it in state.
+1. `App` asks Rust for the list, and for the countdown if there is one, once a second and keeps them in state.
 2. It passes the torrents down as props, along with callbacks such as `onPause`.
 3. A click runs a callback. `App` calls the matching function in `api.ts` through `run()`, which shows any error and then refreshes the list.
 
@@ -39,7 +44,7 @@ There is no router and no state library. `useState` in `App` is enough for one s
 
 First decide where it goes:
 
-- **`src/components/`** if it would make sense in an app that has nothing to do with torrents, like `Header`, `Row` and `Dialog`. It must not import from `api.ts` or have "torrent" in its name, props or styles.
+- **`src/components/`** if it would make sense in an app that has nothing to do with torrents, like `Header`, `Row`, `Dialog` and `Switch`. It must not import from `api.ts` or have "torrent" in its name, props or styles.
 - **`src/ui/`** if it only makes sense in Dandelion, like `TorrentList`, `SettingsForm` and `Splash`. Build it from the generic components when they fit.
 
 Extract a component when a second place needs it, or when a file is doing two jobs. Until then, keep the markup where it is used.

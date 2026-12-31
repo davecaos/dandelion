@@ -25,6 +25,7 @@ const STATE_LABELS: Record<TorrentState, string> = {
   checking: "Checking files",
   downloading: "Downloading",
   seeding: "Seeding",
+  scheduled: "Waiting for schedule",
   paused: "Paused",
   error: "Error",
 };
@@ -33,6 +34,7 @@ const STATE_COLORS: Record<TorrentState, string> = {
   checking: "text-checking",
   downloading: "text-accent",
   seeding: "text-seeding",
+  scheduled: "text-paused",
   paused: "text-paused",
   error: "text-accent",
 };
@@ -144,7 +146,7 @@ function TorrentList({
             onClick={() => onReveal(torrent)}
             actions={
               <>
-                {isActive(torrent.state) && (
+                {(isActive(torrent.state) || torrent.state === "scheduled") && (
                   <button
                     className="p-2"
                     onClick={() => onPause(torrent)}
