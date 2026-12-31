@@ -3,10 +3,9 @@ use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{anyhow, ensure, Context};
 use diesel::connection::SimpleConnection;
-use diesel::dsl::sql;
+use diesel::dsl::max;
 use diesel::migration::MigrationSource;
 use diesel::prelude::*;
-use diesel::sql_types::BigInt;
 use diesel::sqlite::Sqlite;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
@@ -39,6 +38,12 @@ impl Db {
     }
 
     pub fn insert(&self, torrent: &StoredTorrent, torrent_file: &[u8]) -> anyhow::Result<()> {
+        let saving = || format!("saving torrent {}", torrent.info_hash);
+        let conn = &mut *self.conn();
+        let last: Option<i64> = torrents::table
+            .select(max(torrents::position))
+            .first(conn)
+            .with_context(saving)?;
         diesel::insert_into(torrents::table)
             .values((
                 torrents::info_hash.eq(&torrent.info_hash),
@@ -46,16 +51,18 @@ impl Db {
                 torrents::torrent_file.eq(torrent_file),
                 torrents::total_bytes.eq(i64::try_from(torrent.total_bytes)?),
                 torrents::paused.eq(torrent.paused),
+                torrents::position.eq(last.map_or(0, |last| last + 1)),
             ))
-            .execute(&mut *self.conn())
-            .with_context(|| format!("saving torrent {}", torrent.info_hash))?;
+            .execute(conn)
+            .with_context(saving)?;
         Ok(())
     }
 
+    /// From the highest priority to the lowest.
     pub fn list(&self) -> anyhow::Result<Vec<StoredTorrent>> {
         torrents::table
             .select(StoredTorrent::as_select())
-            .order((torrents::added_at, sql::<BigInt>("rowid")))
+            .order(torrents::position)
             .load(&mut *self.conn())
             .context("reading the torrents table")
     }
@@ -75,6 +82,30 @@ impl Db {
             .with_context(|| format!("updating torrent {info_hash}"))?;
         ensure!(updated == 1, "torrent {info_hash} is not in the database");
         Ok(())
+    }
+
+    /// Moves a torrent to a place in the list, counting from 0. Past the end is the last place.
+    pub fn move_to(&self, info_hash: &str, index: usize) -> anyhow::Result<()> {
+        self.conn().transaction(|conn| {
+            let mut order: Vec<String> = torrents::table
+                .select(torrents::info_hash)
+                .order(torrents::position)
+                .load(conn)
+                .context("reading the torrents table")?;
+            let from = order
+                .iter()
+                .position(|other| other == info_hash)
+                .with_context(|| format!("torrent {info_hash} is not in the database"))?;
+            let moved = order.remove(from);
+            order.insert(index.min(order.len()), moved);
+            for (position, info_hash) in (0_i64..).zip(&order) {
+                diesel::update(torrents::table.find(info_hash))
+                    .set(torrents::position.eq(position))
+                    .execute(conn)
+                    .with_context(|| format!("moving torrent {info_hash}"))?;
+            }
+            Ok(())
+        })
     }
 
     pub fn settings(&self, info_hash: &str) -> anyhow::Result<TorrentSettings> {
@@ -198,6 +229,46 @@ mod tests {
         db.insert(&torrent("aaaa"), b"first file").unwrap();
 
         assert_eq!(db.list().unwrap(), [torrent("bbbb"), torrent("aaaa")]);
+    }
+
+    fn order(db: &Db) -> Vec<String> {
+        let torrents = db.list().unwrap();
+        torrents
+            .into_iter()
+            .map(|stored| stored.info_hash)
+            .collect()
+    }
+
+    #[test]
+    fn moves_a_torrent_up_and_down() {
+        let db = memory_db();
+        for info_hash in ["a", "b", "c"] {
+            db.insert(&torrent(info_hash), b"file").unwrap();
+        }
+
+        db.move_to("c", 0).unwrap();
+        assert_eq!(order(&db), ["c", "a", "b"]);
+        db.move_to("c", 1).unwrap();
+        assert_eq!(order(&db), ["a", "c", "b"]);
+        db.move_to("a", 9).unwrap();
+        assert_eq!(order(&db), ["c", "b", "a"]);
+
+        assert!(db.move_to("d", 0).is_err());
+        assert_eq!(order(&db), ["c", "b", "a"]);
+    }
+
+    #[test]
+    fn adds_torrents_at_the_end_after_moving_and_deleting_others() {
+        let db = memory_db();
+        for info_hash in ["a", "b", "c"] {
+            db.insert(&torrent(info_hash), b"file").unwrap();
+        }
+        db.move_to("a", 2).unwrap();
+        db.delete("b").unwrap();
+
+        db.insert(&torrent("d"), b"file").unwrap();
+
+        assert_eq!(order(&db), ["c", "a", "d"]);
     }
 
     #[test]
@@ -404,8 +475,10 @@ mod tests {
                         REFERENCES torrents (info_hash) ON DELETE CASCADE,
                     settings TEXT NOT NULL
                 );
-                INSERT INTO torrents (info_hash, name, torrent_file, total_bytes, paused)
-                    VALUES ('aaaa', 'aaaa.iso', x'66696c65', 4096, 1);
+                INSERT INTO torrents
+                    VALUES ('cccc', 'cccc.iso', x'66696c65', 4096, 0, 20),
+                        ('bbbb', 'bbbb.iso', x'66696c65', 4096, 0, 20),
+                        ('aaaa', 'aaaa.iso', x'66696c65', 4096, 1, 10);
                 INSERT INTO torrent_settings
                     VALUES ('aaaa', '{"downloadLimit":null,"uploadLimit":null,"onlyFiles":[1]}');"#,
             )
@@ -417,7 +490,10 @@ mod tests {
             paused: true,
             ..torrent("aaaa")
         };
-        assert_eq!(db.list().unwrap(), [paused]);
+        assert_eq!(
+            db.list().unwrap(),
+            [paused, torrent("cccc"), torrent("bbbb")]
+        );
         assert_eq!(db.torrent_file("aaaa").unwrap(), b"file");
         assert_eq!(db.settings("aaaa").unwrap(), some_settings());
         assert_eq!(db.app_settings().unwrap(), AppSettings::default());
@@ -439,6 +515,7 @@ mod tests {
                 total_bytes INTEGER NOT NULL,
                 paused INTEGER NOT NULL DEFAULT 0,
                 added_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                position INTEGER NOT NULL DEFAULT 0,
                 folder TEXT
             );
             INSERT INTO new_torrents SELECT *, NULL FROM torrents;

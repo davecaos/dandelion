@@ -12,9 +12,9 @@ interface Props {
 
 function Row({ icon, title, tooltip, onClick, actions, children }: Props) {
   return (
-    <li className="relative">
+    <div className="group relative">
       <button
-        className="w-full gap-3.5 py-3 pr-38 pl-4 text-left font-normal"
+        className="w-full gap-3.5 py-3 pr-38 pl-4 text-left font-normal group-hover:border-transparent group-hover:bg-neutral-500/25 focus-visible:border-accent"
         onClick={onClick}
         title={tooltip}
       >
@@ -30,7 +30,7 @@ function Row({ icon, title, tooltip, onClick, actions, children }: Props) {
       <div className="pointer-events-none absolute top-1/2 right-4 flex -translate-y-1/2 gap-1 *:pointer-events-auto *:bg-transparent *:shadow-none *:hover:border-transparent *:hover:bg-neutral-500/25">
         {actions}
       </div>
-    </li>
+    </div>
   );
 }
 

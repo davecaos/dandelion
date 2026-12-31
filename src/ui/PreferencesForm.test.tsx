@@ -19,6 +19,7 @@ function renderForm(settings: Partial<AppSettings> = {}) {
         afterDownloads: "nothing",
         scheduleEnabled: true,
         schedule: week("active"),
+        maxDownloads: 3,
         ...settings,
       }}
       onCancel={onCancel}
@@ -58,7 +59,33 @@ test("saves what to do when the downloads finish", async () => {
     afterDownloads: "shutDown",
     scheduleEnabled: true,
     schedule: week("active"),
+    maxDownloads: 3,
   });
+});
+
+test.each([
+  ["1", 1],
+  ["", null],
+])("saves %j as the limit of downloads", async (text, maxDownloads) => {
+  const { user, onSave } = renderForm();
+  const field = screen.getByLabelText("Downloads at the same time");
+
+  await user.clear(field);
+  await user.type(field, text || "{Tab}");
+  await user.click(button("Save"));
+
+  expect(onSave.mock.lastCall![0].maxDownloads).toBe(maxDownloads);
+});
+
+test("does not save a limit of no downloads at all", async () => {
+  const { user, onSave } = renderForm();
+  const field = screen.getByLabelText("Downloads at the same time");
+
+  await user.clear(field);
+  await user.type(field, "0");
+  await user.click(button("Save"));
+
+  expect(onSave).not.toHaveBeenCalled();
 });
 
 test("folds the week without turning the schedule off", async () => {
@@ -90,8 +117,8 @@ test("turns the schedule on and off, and keeps the hours", async () => {
   await user.click(button("Save"));
 
   expect(onSave.mock.calls.map(([settings]) => settings)).toEqual([
-    { afterDownloads: "nothing", scheduleEnabled: true, schedule: week("off") },
-    { afterDownloads: "nothing", scheduleEnabled: false, schedule: week("off") },
+    expect.objectContaining({ scheduleEnabled: true, schedule: week("off") }),
+    expect.objectContaining({ scheduleEnabled: false, schedule: week("off") }),
   ]);
 });
 

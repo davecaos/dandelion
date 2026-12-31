@@ -46,7 +46,7 @@ pub async fn add_torrent(path: String, state: State<'_, AppState>) -> Result<(),
 
 #[tauri::command]
 pub async fn list_torrents(state: State<'_, AppState>) -> Result<Vec<TorrentView>, String> {
-    state.list().map_err(to_message)
+    state.list(Slot::now()).map_err(to_message)
 }
 
 #[tauri::command]
@@ -61,6 +61,18 @@ pub async fn pause_torrent(info_hash: String, state: State<'_, AppState>) -> Res
 pub async fn resume_torrent(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
     state
         .set_paused(&info_hash, false, Slot::now())
+        .await
+        .map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn move_torrent(
+    info_hash: String,
+    index: usize,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .move_to(&info_hash, index, Slot::now())
         .await
         .map_err(to_message)
 }

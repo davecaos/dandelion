@@ -18,6 +18,7 @@ use tauri::async_runtime;
 use crate::automation::{AppSettings, AutomationStatus, Batch, Progress, Slot, Step};
 use crate::db::{Db, StoredTorrent};
 use crate::file_kind::FileKind;
+use crate::queue::{Activity, Queue};
 use crate::settings::TorrentSettings;
 
 const LISTEN_PORTS: Range<u16> = 4240..4260;
@@ -33,6 +34,8 @@ enum TorrentState {
     Seeding,
     /// Waiting for the schedule to let it run.
     Scheduled,
+    /// Waiting for the downloads above it.
+    Queued,
     Paused,
     Error,
 }
@@ -67,10 +70,16 @@ pub struct TorrentOptions {
 }
 
 impl TorrentView {
-    fn new(stored: StoredTorrent, kind: FileKind, stats: Result<TorrentStats, String>) -> Self {
+    fn new(
+        stored: StoredTorrent,
+        kind: FileKind,
+        stats: Result<TorrentStats, String>,
+        settings: &AppSettings,
+        slot: Slot,
+    ) -> Self {
         let (state, total_bytes, progress_bytes, error, live) = match stats {
             Ok(stats) => (
-                torrent_state(&stats, stored.paused),
+                torrent_state(&stats, stored.paused, settings.allows(slot, stats.finished)),
                 stats.total_bytes,
                 stats.progress_bytes,
                 stats.error,
@@ -103,14 +112,32 @@ impl TorrentView {
     }
 }
 
-fn torrent_state(stats: &TorrentStats, paused_by_user: bool) -> TorrentState {
+fn torrent_state(stats: &TorrentStats, paused_by_user: bool, scheduled_now: bool) -> TorrentState {
     match stats.state {
         TorrentStatsState::Initializing { .. } => TorrentState::Checking,
         TorrentStatsState::Paused if paused_by_user => TorrentState::Paused,
+        TorrentStatsState::Paused if scheduled_now => TorrentState::Queued,
         TorrentStatsState::Paused => TorrentState::Scheduled,
         TorrentStatsState::Live if stats.finished => TorrentState::Seeding,
         TorrentStatsState::Live => TorrentState::Downloading,
         TorrentStatsState::Error => TorrentState::Error,
+    }
+}
+
+/// `None` when the queue has nothing to decide about the torrent.
+fn activity(stats: &TorrentStats) -> Option<Activity> {
+    match stats.state {
+        TorrentStatsState::Paused => Some(Activity::Waiting),
+        TorrentStatsState::Live => {
+            let live = stats.live.as_ref();
+            let receiving = live.is_some_and(|live| live.download_speed.mbps > 0.0);
+            Some(if receiving {
+                Activity::Receiving
+            } else {
+                Activity::Idle
+            })
+        }
+        TorrentStatsState::Initializing { .. } | TorrentStatsState::Error => None,
     }
 }
 
@@ -154,9 +181,10 @@ pub struct AppState {
     session: Arc<Session>,
     db: Db,
     restore_errors: HashMap<String, String>,
-    /// Held while torrents are paused, resumed, reloaded or removed, so that `tick` never sees
+    /// Held while torrents are paused, resumed, moved, reloaded or removed, so that `tick` never sees
     /// one halfway.
     changing: async_runtime::Mutex<()>,
+    queue: Mutex<Queue>,
     batch: Mutex<Batch>,
     failure: Mutex<Option<String>>,
 }
@@ -195,6 +223,7 @@ impl AppState {
             db,
             restore_errors,
             changing: async_runtime::Mutex::default(),
+            queue: Mutex::default(),
             batch: Mutex::default(),
             failure: Mutex::default(),
         })
@@ -243,7 +272,8 @@ impl AppState {
         Ok(())
     }
 
-    pub fn list(&self) -> anyhow::Result<Vec<TorrentView>> {
+    pub fn list(&self, slot: Slot) -> anyhow::Result<Vec<TorrentView>> {
+        let settings = self.db.app_settings()?;
         let mut views = Vec::new();
         for stored in self.db.list()? {
             let (kind, stats) = match self.handle(&stored.info_hash)? {
@@ -260,7 +290,7 @@ impl AppState {
                         .unwrap_or_else(|| "this torrent is not loaded".to_owned())),
                 ),
             };
-            views.push(TorrentView::new(stored, kind, stats));
+            views.push(TorrentView::new(stored, kind, stats, &settings, slot));
         }
         Ok(views)
     }
@@ -272,46 +302,73 @@ impl AppState {
         slot: Slot,
     ) -> anyhow::Result<()> {
         let _changing = self.changing.lock().await;
-        let handle = self.loaded_handle(info_hash)?;
+        self.loaded_handle(info_hash)?;
         self.db.set_paused(info_hash, paused)?;
-        let settings = self.db.app_settings()?;
-        self.reconcile(&handle, &handle.stats(), paused, &settings, slot)
-            .await
+        self.arrange(&self.db.app_settings()?, slot, Instant::now())
+            .await?;
+        Ok(())
     }
 
-    /// Applies the schedule to every torrent, and tells what to do about the end of the downloads.
-    /// It has to be called every second.
+    /// Changes the priority of a torrent, which is its place in the list.
+    pub async fn move_to(&self, info_hash: &str, index: usize, slot: Slot) -> anyhow::Result<()> {
+        let _changing = self.changing.lock().await;
+        self.db.move_to(info_hash, index)?;
+        self.arrange(&self.db.app_settings()?, slot, Instant::now())
+            .await?;
+        Ok(())
+    }
+
+    /// Applies the schedule and the queue to every torrent, and tells what to do about the end of
+    /// the downloads. It has to be called every second.
     pub async fn tick(&self, slot: Slot, now: Instant) -> anyhow::Result<Step> {
         let _changing = self.changing.lock().await;
         let settings = self.db.app_settings()?;
-        let mut torrents = Vec::new();
-        for stored in self.db.list()? {
-            let Some(handle) = self.handle(&stored.info_hash)? else {
-                continue;
-            };
-            let stats = handle.stats();
-            if let Err(error) = self
-                .reconcile(&handle, &stats, stored.paused, &settings, slot)
-                .await
-            {
-                self.report(error.context(format!("applying the schedule to {}", stored.name)));
-            }
-            torrents.push((stored.info_hash, progress(&stats, stored.paused)));
-        }
+        let torrents = self.arrange(&settings, slot, now).await?;
         Ok(self.batch().update(torrents, settings.after_downloads, now))
     }
 
-    /// Pauses or resumes a torrent if it is not as the user and the schedule want it. One that is
-    /// being checked is left for the next `tick`, because whether it is finished is not known yet.
+    /// Pauses and resumes torrents until they are as the user, the schedule and the queue want
+    /// them. The caller has to hold `changing`.
+    async fn arrange(
+        &self,
+        settings: &AppSettings,
+        slot: Slot,
+        now: Instant,
+    ) -> anyhow::Result<Vec<(String, Progress)>> {
+        let mut torrents = Vec::new();
+        for stored in self.db.list()? {
+            if let Some(handle) = self.handle(&stored.info_hash)? {
+                let stats = handle.stats();
+                let allowed = !stored.paused && settings.allows(slot, stats.finished);
+                torrents.push((stored, handle, stats, allowed));
+            }
+        }
+        let downloads = torrents
+            .iter()
+            .filter(|(_, _, stats, allowed)| *allowed && !stats.finished)
+            .filter_map(|(stored, _, stats, _)| Some((stored.info_hash.clone(), activity(stats)?)))
+            .collect();
+        let chosen = self.queue().choose(downloads, settings.max_downloads, now);
+
+        let mut progresses = Vec::new();
+        for (stored, handle, stats, allowed) in torrents {
+            let runs = allowed && (stats.finished || chosen.contains(&stored.info_hash));
+            if let Err(error) = self.reconcile(&handle, &stats, runs).await {
+                self.report(error.context(format!("pausing or resuming {}", stored.name)));
+            }
+            progresses.push((stored.info_hash, progress(&stats, stored.paused)));
+        }
+        Ok(progresses)
+    }
+
+    /// Pauses or resumes a torrent if it is not as it should be. One that is being checked is left
+    /// for the next `tick`, because whether it is finished is not known yet.
     async fn reconcile(
         &self,
         handle: &Arc<ManagedTorrent>,
         stats: &TorrentStats,
-        paused_by_user: bool,
-        settings: &AppSettings,
-        slot: Slot,
+        runs: bool,
     ) -> anyhow::Result<()> {
-        let runs = !paused_by_user && settings.allows(slot, stats.finished);
         match stats.state {
             TorrentStatsState::Live if !runs => self.session.pause(handle).await,
             TorrentStatsState::Paused if runs => self.session.unpause(handle).await,
@@ -342,6 +399,10 @@ impl AppState {
     /// Shows an error of something the user did not start.
     pub fn report(&self, error: anyhow::Error) {
         *self.failure() = Some(to_message(error));
+    }
+
+    fn queue(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().expect("queue mutex poisoned")
     }
 
     fn batch(&self) -> MutexGuard<'_, Batch> {
@@ -517,6 +578,7 @@ mod tests {
     #[test]
     fn maps_session_states_to_the_states_shown_in_the_list() {
         const BY_USER: bool = true;
+        const ALLOWED: bool = true;
         let checking = TorrentStatsState::Initializing { paused: false };
         let cases = [
             (checking, false, !BY_USER, TorrentState::Checking),
@@ -558,8 +620,20 @@ mod tests {
             ),
         ];
         for (state, finished, paused, expected) in cases {
-            assert_eq!(torrent_state(&stats(state, finished), paused), expected);
+            assert_eq!(
+                torrent_state(&stats(state, finished), paused, !ALLOWED),
+                expected
+            );
         }
+        let waiting = stats(TorrentStatsState::Paused, false);
+        assert_eq!(
+            torrent_state(&waiting, !BY_USER, ALLOWED),
+            TorrentState::Queued
+        );
+        assert_eq!(
+            torrent_state(&waiting, BY_USER, ALLOWED),
+            TorrentState::Paused
+        );
     }
 
     #[test]
@@ -591,6 +665,8 @@ mod tests {
             stored(),
             FileKind::DiskImage,
             Err("could not be loaded".to_owned()),
+            &AppSettings::default(),
+            Slot::now(),
         );
 
         assert_eq!(view.state, TorrentState::Error);
@@ -604,6 +680,8 @@ mod tests {
             stored(),
             FileKind::DiskImage,
             Ok(stats(TorrentStatsState::Live, false)),
+            &AppSettings::default(),
+            Slot::now(),
         );
 
         assert_eq!(
@@ -640,6 +718,7 @@ mod tests {
             db: Db::open(Path::new(":memory:")).unwrap(),
             restore_errors: HashMap::new(),
             changing: async_runtime::Mutex::default(),
+            queue: Mutex::default(),
             batch: Mutex::default(),
             failure: Mutex::default(),
         }
@@ -675,12 +754,25 @@ mod tests {
             show
         }
 
+        /// Adds a torrent of one file whose content is not there yet.
+        async fn add_unfinished(&self, name: &str, byte: u8) -> String {
+            let file = self.dir.join(name);
+            std::fs::write(&file, vec![byte; PIECE as usize]).unwrap();
+            let (torrent_path, info_hash) = write_torrent(&file).await;
+            std::fs::write(&file, vec![0; PIECE as usize]).unwrap();
+            let path = torrent_path.to_str().unwrap();
+            self.state.add(path).await.unwrap();
+            let handle = self.state.loaded_handle(&info_hash).unwrap();
+            handle.wait_until_initialized().await.unwrap();
+            info_hash
+        }
+
         fn handle(&self) -> Arc<ManagedTorrent> {
             self.state.loaded_handle(&self.info_hash).unwrap()
         }
 
         fn view(&self) -> TorrentView {
-            self.state.list().unwrap().remove(0)
+            self.state.list(Slot::now()).unwrap().remove(0)
         }
     }
 
@@ -758,7 +850,7 @@ mod tests {
                 .unwrap_err();
 
             assert_eq!(error.to_string(), "this torrent is already in the list");
-            assert_eq!(show.state.list().unwrap().len(), 1);
+            assert_eq!(show.state.list(Slot::now()).unwrap().len(), 1);
         });
     }
 
@@ -777,7 +869,7 @@ mod tests {
             assert!(error.to_string().contains("too large"), "{error}");
             assert!(add(&show.dir.join("show/1.mkv")).await.is_err());
             assert!(add(&show.dir.join("missing.torrent")).await.is_err());
-            assert_eq!(show.state.list().unwrap().len(), 1);
+            assert_eq!(show.state.list(Slot::now()).unwrap().len(), 1);
         });
     }
 
@@ -809,6 +901,7 @@ mod tests {
             after_downloads: AfterDownloads::Quit,
             schedule_enabled: true,
             schedule: [[mode; 24]; 7],
+            ..Default::default()
         }
     }
 
@@ -848,6 +941,52 @@ mod tests {
             set_paused(true).await.unwrap();
             tick(state).await;
             assert_eq!(show.view().state, TorrentState::Paused);
+        });
+    }
+
+    #[test]
+    fn downloads_first_what_is_at_the_top_of_the_list() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("queue").await;
+            let state = &show.state;
+            show.add_unfinished("first.mkv", 3).await;
+            let second = show.add_unfinished("second.mkv", 4).await;
+            let states = || {
+                let list = state.list(Slot::now()).unwrap();
+                let states = list.into_iter().map(|view| (view.name, view.state));
+                states.collect::<Vec<_>>()
+            };
+            let row = |name: &str, state| (name.to_owned(), state);
+            state
+                .set_app_settings(&AppSettings {
+                    max_downloads: NonZeroU32::new(1),
+                    ..Default::default()
+                })
+                .unwrap();
+
+            tick(state).await;
+            assert_eq!(
+                states(),
+                [
+                    row("show", TorrentState::Seeding),
+                    row("first.mkv", TorrentState::Downloading),
+                    row("second.mkv", TorrentState::Queued),
+                ]
+            );
+
+            state.move_to(&second, 0, Slot::now()).await.unwrap();
+            assert_eq!(
+                states(),
+                [
+                    row("second.mkv", TorrentState::Downloading),
+                    row("show", TorrentState::Seeding),
+                    row("first.mkv", TorrentState::Queued),
+                ]
+            );
+
+            state.set_paused(&second, true, Slot::now()).await.unwrap();
+            assert_eq!(states()[2], row("first.mkv", TorrentState::Downloading));
+            assert!(state.move_to("missing", 0, Slot::now()).await.is_err());
         });
     }
 
@@ -931,7 +1070,7 @@ mod tests {
 
             show.state.remove(&show.info_hash, false).await.unwrap();
 
-            assert!(show.state.list().unwrap().is_empty());
+            assert!(show.state.list(Slot::now()).unwrap().is_empty());
             assert!(show.state.handle(&show.info_hash).unwrap().is_none());
             assert!(show.dir.join("show/1.mkv").exists());
             assert!(show.dir.join("show/2.mkv").exists());
@@ -947,7 +1086,7 @@ mod tests {
 
             show.state.remove(&show.info_hash, true).await.unwrap();
 
-            assert!(show.state.list().unwrap().is_empty());
+            assert!(show.state.list(Slot::now()).unwrap().is_empty());
             assert!(!show.dir.join("show/1.mkv").exists());
             assert!(!show.dir.join("show/2.mkv").exists());
             assert!(notes.exists());
@@ -979,7 +1118,7 @@ mod tests {
 
             assert!(error.to_string().contains("1.mkv"), "{error}");
             assert!(!error.to_string().contains("2.mkv"), "{error}");
-            assert!(show.state.list().unwrap().is_empty());
+            assert!(show.state.list(Slot::now()).unwrap().is_empty());
         });
     }
 
@@ -1000,7 +1139,13 @@ mod tests {
             assert!(episode.is_file());
             assert_eq!(episode.parent(), Some(show.dir.join("show").as_path()));
             assert_eq!(first_entry(&movie_hash), movie);
-            let kinds: Vec<_> = show.state.list().unwrap().iter().map(|v| v.kind).collect();
+            let kinds: Vec<_> = show
+                .state
+                .list(Slot::now())
+                .unwrap()
+                .iter()
+                .map(|v| v.kind)
+                .collect();
             assert_eq!(kinds, [FileKind::Folder, FileKind::Video]);
         });
     }
@@ -1019,7 +1164,7 @@ mod tests {
                 .restore_errors
                 .insert(info_hash.clone(), "could not be loaded".to_owned());
 
-            let view = state.list().unwrap().remove(0);
+            let view = state.list(Slot::now()).unwrap().remove(0);
             assert_eq!(view.state, TorrentState::Error);
             assert_eq!(view.error.as_deref(), Some("could not be loaded"));
             assert!(state
@@ -1028,9 +1173,9 @@ mod tests {
                 .is_err());
 
             assert!(state.remove(&info_hash, true).await.is_err());
-            assert_eq!(state.list().unwrap().len(), 1);
+            assert_eq!(state.list(Slot::now()).unwrap().len(), 1);
             state.remove(&info_hash, false).await.unwrap();
-            assert!(state.list().unwrap().is_empty());
+            assert!(state.list(Slot::now()).unwrap().is_empty());
         });
     }
 }

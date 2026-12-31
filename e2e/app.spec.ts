@@ -101,6 +101,142 @@ test("opens the folder from anywhere in the row, even between its buttons", asyn
   ]);
 });
 
+/** The names of the torrents, from top to bottom. */
+function names(page: Page) {
+  return page
+    .getByRole("listitem")
+    .evaluateAll((rows) =>
+      rows.map((row) => row.querySelector("[title] [title]")!.textContent),
+    );
+}
+
+async function middleOf(locator: Locator) {
+  const box = (await locator.boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+function manyTorrents(count: number) {
+  return Array.from({ length: count }, (_, index) => torrent(`t${index}`));
+}
+
+for (const { from, to, index, order } of [
+  { from: "t0", to: "t2", index: 2, order: ["t1", "t2", "t0"] },
+  { from: "t2", to: "t0", index: 0, order: ["t2", "t0", "t1"] },
+]) {
+  test(`drags ${from} to the place of ${to} without opening its folder`, async ({
+    page,
+  }) => {
+    await openApp(page, { torrents: manyTorrents(3) });
+    const row = (name: string) =>
+      page.getByRole("listitem").filter({ hasText: name });
+    const start = await middleOf(row(from));
+    const end = await middleOf(row(to));
+
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 5 });
+    await expect
+      .poll(async () => Math.abs((await middleOf(row(from))).y - end.y))
+      .toBeLessThan(1);
+    await page.mouse.up();
+
+    await expect.poll(() => names(page)).toEqual(order);
+    expect(await calls(page)).toEqual([
+      ["move_torrent", { infoHash: from, index }],
+    ]);
+
+    await row(from).getByText(from).click();
+    expect((await calls(page)).slice(1)).toEqual([
+      ["reveal_torrent", { infoHash: from }],
+    ]);
+  });
+}
+
+test("does not pause a torrent that is dragged by its button", async ({
+  page,
+}) => {
+  await openApp(page, { torrents: manyTorrents(2) });
+  const pause = page.getByRole("button", { name: "Pause" });
+  const start = await middleOf(pause.first());
+  const end = await middleOf(pause.last());
+
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 5 });
+  await page.mouse.up();
+
+  await expect.poll(() => names(page)).toEqual(["t1", "t0"]);
+  expect(await calls(page)).toEqual([
+    ["move_torrent", { infoHash: "t0", index: 1 }],
+  ]);
+});
+
+test("scrolls the list while a torrent is held at its edge", async ({
+  page,
+}) => {
+  await openApp(page, { torrents: manyTorrents(20) });
+  const start = await middleOf(page.getByRole("listitem").first());
+  const { height } = page.viewportSize()!;
+
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x, height - 5, { steps: 5 });
+  await expect(page.getByText("t19")).toBeInViewport({ timeout: 15_000 });
+  await expect
+    .poll(() =>
+      page
+        .getByRole("main")
+        .evaluate(
+          (main) => main.scrollHeight - main.clientHeight - main.scrollTop,
+        ),
+    )
+    .toBeLessThan(1);
+  await page.mouse.up();
+
+  await expect.poll(async () => (await names(page))[19]).toBe("t0");
+  expect(await calls(page)).toEqual([
+    ["move_torrent", { infoHash: "t0", index: 19 }],
+  ]);
+});
+
+test("moves a torrent with the keyboard and keeps the focus on it", async ({
+  page,
+}) => {
+  await openApp(page, { torrents: manyTorrents(3) });
+  const row = page.getByRole("button", { name: "t0" });
+  await row.focus();
+
+  await page.keyboard.press("Alt+ArrowUp");
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect.poll(() => names(page)).toEqual(["t1", "t0", "t2"]);
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect.poll(() => names(page)).toEqual(["t1", "t2", "t0"]);
+
+  await expect(row).toBeFocused();
+  expect(await calls(page)).toEqual([
+    ["move_torrent", { infoHash: "t0", index: 1 }],
+    ["move_torrent", { infoHash: "t0", index: 2 }],
+  ]);
+});
+
+test("lights up a row like its buttons, also while the pointer is on them", async ({
+  page,
+}) => {
+  await openApp(page, { torrents: [torrent("one")] });
+  const background = (locator: Locator) =>
+    locator.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const row = page.getByRole("button", { name: "one" });
+  const pause = page.getByRole("button", { name: "Pause" });
+  const before = await background(row);
+
+  await pause.hover();
+  const lit = await background(pause);
+  expect(await background(row)).toBe(lit);
+  await row.getByText("one").hover();
+  expect(await background(row)).toBe(lit);
+  expect(lit).not.toBe(before);
+});
+
 test("changes the settings of a torrent", async ({ page }) => {
   await openApp(page, {
     torrents: [torrent("show", { kind: "folder" })],
@@ -169,7 +305,14 @@ test("changes the preferences by dragging over the schedule", async ({
     ["app_settings", {}],
     [
       "update_app_settings",
-      { settings: { afterDownloads: "sleep", scheduleEnabled: true, schedule } },
+      {
+        settings: {
+          afterDownloads: "sleep",
+          scheduleEnabled: true,
+          schedule,
+          maxDownloads: 3,
+        },
+      },
     ],
   ]);
 });

@@ -102,6 +102,10 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
         resume_torrent: (args) => {
           find(args).state = "downloading";
         },
+        move_torrent: (args) => {
+          const [moved] = torrents.splice(torrents.indexOf(find(args)), 1);
+          torrents.splice(args.index as number, 0, moved);
+        },
         remove_torrent: (args) => {
           torrents.splice(torrents.indexOf(find(args)), 1);
         },
@@ -159,6 +163,7 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
         afterDownloads: "nothing",
         scheduleEnabled: false,
         schedule: week("active"),
+        maxDownloads: 3,
       },
       automation: { afterDownloads: "nothing", secondsLeft: null, failure: null },
       added: torrent("good"),

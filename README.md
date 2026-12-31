@@ -28,8 +28,9 @@ There are no installers for Windows or Linux yet, but you can [build the app](#b
 ## Features
 
 - Add one or more `.torrent` files from a file dialog.
-- Every torrent downloads at the same time; there is no queue.
-- A live list with progress, state (checking files, downloading, seeding, waiting for schedule, paused or error), size, download and upload speed, connected peers and time left.
+- A download queue: the torrents at the top of the list go first, three at a time, and the others wait. You can change that number or remove the limit in the preferences. A download that receives nothing for a minute stops counting, so it does not hold back the next one.
+- Drag a torrent up or down to change its priority, or press Alt with the up or down arrow.
+- A live list with progress, state (checking files, downloading, seeding, waiting for schedule, queued, paused or error), size, download and upload speed, connected peers and time left.
 - An icon on each torrent for the type of file it is: folder, video, audio, image, document, archive or disk image.
 - Click a torrent to show its files in the folder they download to.
 - Pause, resume and remove a torrent. Removing asks whether to delete the downloaded files too.
@@ -112,6 +113,7 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 - `src-tauri/src/file_kind.rs`: the type of a file, from its extension.
 - `src-tauri/src/settings.rs`: the settings of a torrent and their limits.
 - `src-tauri/src/automation.rs`: the weekly schedule, and when the downloads count as finished.
+- `src-tauri/src/queue.rs`: which torrents download now and which ones wait.
 - `src-tauri/src/power.rs`: quitting, sleeping and shutting down.
 - `src-tauri/src/install.rs`: copying the app to Applications from the macOS disk image.
 - `src-tauri/src/torrents.rs`: the librqbit session and everything done with a torrent.
@@ -128,10 +130,11 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 - Files are checked again every time the app starts, which takes a while for large torrents.
 - Deleting the downloaded files of a torrent is permanent: they do not go to the Trash.
 - Changing the speed limit of a torrent checks its files again before it goes on.
+- The order of the list decides which torrents download, not how the speed is shared among the ones that are downloading.
 - Files that are not chosen still appear in the folder, empty or partly downloaded.
 - The app listens for peers on the first free TCP port from 4240 to 4259 and asks the router to forward it over UPnP.
 - The schedule does not open Dandelion or wake the computer. If the computer goes to sleep because nobody is using it, the downloads stop.
-- The action for when the downloads finish needs at least one to finish while the app is open. It does not wait for seeding, or for torrents that are paused or have an error, but it does wait for those the schedule is holding back.
+- The action for when the downloads finish needs at least one to finish while the app is open. It does not wait for seeding, or for torrents that are paused or have an error, but it does wait for those the schedule or the queue is holding back.
 - On macOS, shutting down needs permission to control System Events. macOS asks for it when you choose that option, and may ask again after an update, because the app is not signed with an Apple Developer ID.
 - A shutdown is a normal one, so another app with unsaved changes can stop it.
 - On Windows, sleeping does not work on computers with Modern Standby, which includes many recent laptops. Dandelion tells you when you save that option.

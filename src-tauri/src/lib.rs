@@ -4,6 +4,7 @@ mod db;
 mod file_kind;
 mod install;
 mod power;
+mod queue;
 mod schema;
 mod settings;
 mod torrents;
@@ -57,6 +58,7 @@ pub fn run() {
             commands::list_torrents,
             commands::pause_torrent,
             commands::resume_torrent,
+            commands::move_torrent,
             commands::remove_torrent,
             commands::reveal_torrent,
             commands::torrent_options,

@@ -21,6 +21,7 @@ React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqb
 | `migrations/`       | The SQL that creates and changes the tables.                                         |
 | `src/settings.rs`   | The settings of a torrent and the rules they must follow.                            |
 | `src/automation.rs` | The preferences of the app, the weekly schedule, and when the downloads count as finished. |
+| `src/queue.rs`      | Decides which torrents download now and which ones wait.                             |
 | `src/power.rs`, `src/power/` | Quits the app, puts the computer to sleep or shuts it down. There is one file for each system, and only the one for the current system is compiled. |
 | `src/install.rs`    | Copies the app to Applications when it runs from the macOS disk image.               |
 | `src/file_kind.rs`  | Tells the type of a file from its extension.                                         |
@@ -32,7 +33,7 @@ React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqb
 ### Two sources of truth
 
 - **The librqbit session** knows what is happening now: progress, speeds, peers and state. It lives in memory only.
-- **The database** knows what must survive a restart: the `.torrent` file, whether it is paused, and its settings.
+- **The database** knows what must survive a restart: the `.torrent` file, whether it is paused, its place in the list, and its settings.
 
 When the app starts, `AppState::new` reads the database and loads every torrent into the session, which checks the files already on disk. A torrent that cannot be loaded stays in the list as an error, and the others go on.
 
@@ -46,14 +47,16 @@ When the app runs from a mounted disk image, `lib.rs` does not create `AppState`
 
 The copy in Applications has no quarantine mark, because the user already let macOS open the app. With the mark, macOS would block it again and run it from a temporary folder, and the installer would come back.
 
-### The schedule and the end of the downloads
+### The schedule, the queue and the end of the downloads
 
 A thread started in `lib.rs` calls `AppState::tick` once a second. It does two things:
 
-- **Applies the schedule.** `reconcile` pauses or resumes each torrent in the session. The `paused` column is only what the user chose, so a torrent that is paused in the session and not in the database is waiting for the schedule, and the UI gets it as `scheduled`.
+- **Applies the schedule and the queue.** `arrange` pauses or resumes each torrent in the session. The `paused` column is only what the user chose, so a torrent that is paused in the session and not in the database is waiting. The UI gets it as `scheduled` if the schedule does not let it run now, and as `queued` if it does.
 - **Notices that the downloads finished.** `Batch` remembers which torrents were unfinished. When none is left and at least one finished, it counts down a minute and then `power::run` does what the user chose.
 
-Anything that pauses, resumes, reloads or removes a torrent holds the `changing` lock, so that `tick` never sees one halfway.
+librqbit has no queue or priorities. `Queue` gives the places there are, `max_downloads`, to the unfinished torrents that the user and the schedule allow, in the order of the `position` column. A download that receives nothing for a minute goes on, but leaves its place to the next one, so a torrent without peers at the top does not stop the others. Torrents that are seeding, being checked or paused by the user take no place.
+
+Anything that pauses, resumes, moves, reloads or removes a torrent holds the `changing` lock, so that `tick` never sees one halfway.
 
 To try quitting, sleeping or shutting down, remember that `power::run` really does it. Tests must not call it.
 

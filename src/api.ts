@@ -5,6 +5,7 @@ export type TorrentState =
   | "downloading"
   | "seeding"
   | "scheduled"
+  | "queued"
   | "paused"
   | "error";
 
@@ -61,6 +62,8 @@ export interface AppSettings {
   scheduleEnabled: boolean;
   /** By day, starting on Monday, and then by hour, in local time. */
   schedule: SlotMode[][];
+  /** How many torrents download at the same time. `null` means no limit. */
+  maxDownloads: number | null;
 }
 
 export interface AutomationStatus {
@@ -110,6 +113,11 @@ export function pauseTorrent(infoHash: string): Promise<void> {
 
 export function resumeTorrent(infoHash: string): Promise<void> {
   return invoke("resume_torrent", { infoHash });
+}
+
+/** `index` is the new place in the list, where the first ones download before the others. */
+export function moveTorrent(infoHash: string, index: number): Promise<void> {
+  return invoke("move_torrent", { infoHash, index });
 }
 
 export function removeTorrent(
