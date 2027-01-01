@@ -888,12 +888,14 @@ dependencies = [
  "diesel_migrations",
  "librqbit",
  "libsqlite3-sys",
+ "reqwest",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "tokio",
  "windows-sys 0.61.2",
 ]
 

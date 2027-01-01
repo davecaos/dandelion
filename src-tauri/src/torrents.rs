@@ -1,16 +1,17 @@
 use std::collections::HashMap;
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context};
 use librqbit::dht::Id20;
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, FileInfos,
-    ListenerOptions, ManagedTorrent, Session, SessionOptions, TorrentStats, TorrentStatsState,
+    ListenerOptions, Magnet, ManagedTorrent, Session, SessionOptions, TorrentStats,
+    TorrentStatsState,
 };
 use serde::Serialize;
 use tauri::async_runtime;
@@ -23,6 +24,8 @@ use crate::settings::TorrentSettings;
 
 const LISTEN_PORTS: Range<u16> = 4240..4260;
 const MAX_TORRENT_FILE_BYTES: u64 = 10 * 1024 * 1024;
+const LINK_TIMEOUT: Duration = Duration::from_secs(60);
+const ALREADY_ADDED: &str = "this torrent is already in the list";
 // librqbit reports speeds in MiB/s.
 const BYTES_PER_MEBIBYTE: f64 = 1024.0 * 1024.0;
 
@@ -238,9 +241,53 @@ impl AppState {
             "{path} is too large to be a torrent file"
         );
         let torrent_file = std::fs::read(path).with_context(|| format!("reading {path}"))?;
+        self.add_file(torrent_file, Vec::new()).await
+    }
 
+    /// Adds the torrent of a magnet link, of an info hash or of the address of a .torrent file.
+    pub async fn add_link(&self, link: &str) -> anyhow::Result<()> {
+        let (torrent_file, peers) = tokio::time::timeout(LINK_TIMEOUT, self.find(link))
+            .await
+            .with_context(|| {
+                let seconds = LINK_TIMEOUT.as_secs();
+                format!("nobody sent this torrent in {seconds} seconds, try again later")
+            })??;
+        self.add_file(torrent_file, peers).await
+    }
+
+    /// Gets the .torrent file a link leads to, and the peers that were found on the way.
+    async fn find(&self, link: &str) -> anyhow::Result<(Vec<u8>, Vec<SocketAddr>)> {
+        if link.starts_with("http://") || link.starts_with("https://") {
+            return Ok((download_torrent_file(link).await?, Vec::new()));
+        }
+        let info_hash = Magnet::parse(link).ok().and_then(|magnet| magnet.as_id20());
+        if let Some(info_hash) = info_hash {
+            ensure!(self.session.get(info_hash.into()).is_none(), ALREADY_ADDED);
+        }
+        let options = AddTorrentOptions {
+            list_only: true,
+            ..Default::default()
+        };
+        match self
+            .session
+            .add_torrent(AddTorrent::from_url(link), Some(options))
+            .await?
+        {
+            AddTorrentResponse::ListOnly(found) => {
+                Ok((found.torrent_bytes.to_vec(), found.seen_peers))
+            }
+            _ => unreachable!("list_only is set"),
+        }
+    }
+
+    async fn add_file(
+        &self,
+        torrent_file: Vec<u8>,
+        initial_peers: Vec<SocketAddr>,
+    ) -> anyhow::Result<()> {
         let options = AddTorrentOptions {
             overwrite: true,
+            initial_peers: Some(initial_peers),
             ..Default::default()
         };
         let handle = match self
@@ -249,7 +296,7 @@ impl AppState {
             .await?
         {
             AddTorrentResponse::Added(_, handle) => handle,
-            AddTorrentResponse::AlreadyManaged(..) => bail!("this torrent is already in the list"),
+            AddTorrentResponse::AlreadyManaged(..) => bail!(ALREADY_ADDED),
             AddTorrentResponse::ListOnly(_) => unreachable!("list_only is not set"),
         };
 
@@ -540,12 +587,31 @@ async fn load(
     Ok(())
 }
 
+async fn download_torrent_file(url: &str) -> anyhow::Result<Vec<u8>> {
+    let mut response = reqwest::get(url).await?.error_for_status()?;
+    let mut torrent_file = Vec::new();
+    // A link to something else, such as a movie, has to stop before it fills the memory.
+    while let Some(chunk) = response.chunk().await? {
+        torrent_file.extend_from_slice(&chunk);
+        ensure!(
+            torrent_file.len() as u64 <= MAX_TORRENT_FILE_BYTES,
+            "{url} is too large to be a torrent file"
+        );
+    }
+    ensure!(
+        torrent_file.starts_with(b"d"),
+        "{url} is not the address of a .torrent file"
+    );
+    Ok(torrent_file)
+}
+
 pub fn to_message(error: anyhow::Error) -> String {
     format!("{error:#}")
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader, Write};
     use std::num::NonZeroU32;
 
     use librqbit::{create_torrent, spawn_utils::BlockingSpawner, CreateTorrentOptions};
@@ -870,6 +936,126 @@ mod tests {
             assert!(add(&show.dir.join("show/1.mkv")).await.is_err());
             assert!(add(&show.dir.join("missing.torrent")).await.is_err());
             assert_eq!(show.state.list(Slot::now()).unwrap().len(), 1);
+        });
+    }
+
+    /// Answers every HTTP request with `body`, and returns the address.
+    fn serve(status: &'static str, body: Vec<u8>) -> String {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                BufReader::new(&stream)
+                    .lines()
+                    .map_while(Result::ok)
+                    .take_while(|line| !line.is_empty())
+                    .for_each(drop);
+                let length = body.len();
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+                );
+                // The client hangs up on a body that is too large.
+                let _ = stream
+                    .write_all(head.as_bytes())
+                    .and_then(|()| stream.write_all(&body));
+            }
+        });
+        format!("http://{address}")
+    }
+
+    #[test]
+    fn adds_the_torrent_file_a_link_leads_to() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("url").await;
+            let state = offline_state(&show.dir).await;
+            let torrent_file = std::fs::read(&show.torrent_path).unwrap();
+
+            state
+                .add_link(&serve("200 OK", torrent_file))
+                .await
+                .unwrap();
+
+            let added = state.db.list().unwrap();
+            assert_eq!(added.len(), 1);
+            assert_eq!(added[0].info_hash, show.info_hash);
+        });
+    }
+
+    #[test]
+    fn rejects_links_that_do_not_lead_to_a_new_torrent() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("links").await;
+            let too_large = vec![0; MAX_TORRENT_FILE_BYTES as usize + 1];
+            let magnet = format!("magnet:?xt=urn:btih:{}", show.info_hash);
+            let cases = [
+                (serve("200 OK", too_large), "too large"),
+                (serve("404 Not Found", Vec::new()), "404"),
+                (serve("200 OK", b"<html>".to_vec()), "not the address"),
+                ("ftp://example.com/a.torrent".to_owned(), "unsupported URL"),
+                ("magnet:?dn=nothing".to_owned(), "magnet"),
+                (magnet, ALREADY_ADDED),
+                (show.info_hash.clone(), ALREADY_ADDED),
+            ];
+
+            for (link, expected) in cases {
+                let error = to_message(show.state.add_link(&link).await.unwrap_err());
+                assert!(error.contains(expected), "{link}: {error}");
+            }
+            assert_eq!(show.state.list(Slot::now()).unwrap().len(), 1);
+        });
+    }
+
+    #[test]
+    fn downloads_a_magnet_link_and_can_load_it_again() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("magnet").await;
+            let seeder = Session::new_with_opts(
+                show.dir.clone(),
+                SessionOptions {
+                    dht: None,
+                    disable_local_service_discovery: true,
+                    listen: Some(ListenerOptions {
+                        listen_addr: (Ipv4Addr::LOCALHOST, 0).into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            load(&seeder, &show.state.db, &show.info_hash, false)
+                .await
+                .unwrap();
+            let port = seeder.listen_addr().unwrap().port();
+            let mut peers = b"d8:intervali60e5:peers6:".to_vec();
+            peers.extend(Ipv4Addr::LOCALHOST.octets());
+            peers.extend(port.to_be_bytes());
+            peers.push(b'e');
+            let tracker = serve("200 OK", peers);
+            let state = offline_state(&show.dir.join("received")).await;
+
+            let magnet = format!("magnet:?xt=urn:btih:{}&tr={tracker}/", show.info_hash);
+            state.add_link(&magnet).await.unwrap();
+
+            let handle = state.loaded_handle(&show.info_hash).unwrap();
+            let done = handle.wait_until_completed();
+            tokio::time::timeout(Duration::from_secs(30), done)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(state.db.list().unwrap()[0].name, "show");
+            let received = std::fs::read(show.dir.join("received/show/2.mkv")).unwrap();
+            assert_eq!(received, vec![2; 2 * PIECE as usize]);
+
+            state
+                .session
+                .delete(handle.id().into(), false)
+                .await
+                .unwrap();
+            load(&state.session, &state.db, &show.info_hash, false)
+                .await
+                .unwrap();
         });
     }
 

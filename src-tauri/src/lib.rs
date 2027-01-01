@@ -55,6 +55,7 @@ pub fn run() {
             commands::install,
             commands::open_installed,
             commands::add_torrent,
+            commands::add_link,
             commands::list_torrents,
             commands::pause_torrent,
             commands::resume_torrent,

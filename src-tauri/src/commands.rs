@@ -45,6 +45,11 @@ pub async fn add_torrent(path: String, state: State<'_, AppState>) -> Result<(),
 }
 
 #[tauri::command]
+pub async fn add_link(link: String, state: State<'_, AppState>) -> Result<(), String> {
+    state.add_link(&link).await.map_err(to_message)
+}
+
+#[tauri::command]
 pub async fn list_torrents(state: State<'_, AppState>) -> Result<Vec<TorrentView>, String> {
     state.list(Slot::now()).map_err(to_message)
 }

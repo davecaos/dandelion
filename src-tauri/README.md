@@ -117,6 +117,8 @@ Never edit or delete a migration that has been released, because databases that 
 
 ### librqbit details to know
 
+- A magnet link only says which torrent it is, so librqbit asks other peers for the rest, and waits for them without a limit. `add_link` gives it a minute. It asks with `list_only`, to get a `.torrent` file that can be saved, and then adds that file like any other.
+- It downloads whatever an `http` address has into memory, whatever its size, so `add_link` downloads the file itself.
 - It only takes the speed limits of a torrent when it is added, so changing them removes the torrent from the session and loads it again.
 - A limit below 16 KiB/s makes every block fail.
 - The chosen files cannot be changed while a torrent is being checked, so in that state it is loaded again too.
@@ -132,7 +134,7 @@ cargo fmt --check
 cargo clippy --all-targets
 ```
 
-Tests live at the end of each file. They use an in-memory database and, where a session is needed, one with no network (`offline_state` in `torrents.rs`, or `Show` for one that already has a torrent). Keep it that way: `AppState::new` joins the DHT and asks the router to open a port.
+Tests live at the end of each file. They use an in-memory database and, where a session is needed, one with no network (`offline_state` in `torrents.rs`, or `Show` for one that already has a torrent). Those for links talk only to servers they start on this computer. Keep it that way: `AppState::new` joins the DHT and asks the router to open a port.
 
 ## Dependencies
 

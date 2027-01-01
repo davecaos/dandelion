@@ -8,7 +8,7 @@
   <a href="https://v2.tauri.app"><img src="https://img.shields.io/badge/Made%20with-Tauri%202-24C8D8?logo=tauri&logoColor=white" alt="Made with Tauri 2"></a>
 </p>
 
-A small desktop BitTorrent client built with Tauri 2, Rust, React and TypeScript. It is a prototype: you add `.torrent` files, they download side by side, and the list is still there the next time you open the app.
+A small desktop BitTorrent client built with Tauri 2, Rust, React and TypeScript. It is a prototype: you add `.torrent` files or links, they download side by side, and the list is still there the next time you open the app.
 
 <p align="center">
   <img src="docs/screenshot.png" width="800" alt="Dandelion in light mode, downloading a folder, a movie, an album and other torrents at the same time">
@@ -28,6 +28,7 @@ There are no installers for Windows or Linux yet, but you can [build the app](#b
 ## Features
 
 - Add one or more `.torrent` files from a file dialog.
+- Paste a magnet link, an info hash or the address of a `.torrent` file at the top of the window, and press Enter or the + button.
 - A download queue: the torrents at the top of the list go first, three at a time, and the others wait. You can change that number or remove the limit in the preferences. A download that receives nothing for a minute stops counting, so it does not hold back the next one.
 - Drag a torrent up or down to change its priority, or press Alt with the up or down arrow.
 - A live list with progress, state (checking files, downloading, seeding, waiting for schedule, queued, paused or error), size, download and upload speed, connected peers and time left.
@@ -102,7 +103,7 @@ The macOS app is signed ad hoc, without an Apple Developer ID, and is not notari
 - The torrent list is `torrents.db` in the app data directory. On macOS that is `~/Library/Application Support/com.dandelion.desktop/torrents.db`.
 - Downloaded files go to the system Downloads folder.
 
-The database keeps a copy of each `.torrent` file, so the original can be moved or deleted after adding it.
+The database keeps a copy of each `.torrent` file, so the original can be moved or deleted after adding it. For a magnet link, it keeps the one received from other peers.
 
 ## Code layout
 
@@ -124,7 +125,9 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 
 ## Limitations
 
-- Only `.torrent` files. Magnet links are not supported.
+- A magnet link is added once another peer sends the list of its files. If nobody does in a minute, Dandelion says so and keeps the link there to try again.
+- A magnet link downloads every file of its torrent, even if the link asks for only some. You can choose them in the settings of the torrent.
+- Magnet links have to be pasted: clicking one in the browser does not open Dandelion. Those that are only for BitTorrent v2 do not work.
 - The download folder cannot be changed.
 - A file in the Downloads folder with the same name as one in the torrent is checked and reused, and the parts that do not match are overwritten.
 - Files are checked again every time the app starts, which takes a while for large torrents.
