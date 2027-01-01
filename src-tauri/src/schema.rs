@@ -7,6 +7,7 @@ diesel::table! {
         paused -> Bool,
         added_at -> BigInt,
         position -> BigInt,
+        folder -> Nullable<Text>,
     }
 }
 

@@ -24,6 +24,8 @@ pub struct StoredTorrent {
     #[diesel(deserialize_as = i64)]
     pub total_bytes: u64,
     pub paused: bool,
+    /// Where its files are. `None` in those added before the folder could be chosen.
+    pub folder: Option<String>,
 }
 
 pub struct Db {
@@ -51,6 +53,7 @@ impl Db {
                 torrents::torrent_file.eq(torrent_file),
                 torrents::total_bytes.eq(i64::try_from(torrent.total_bytes)?),
                 torrents::paused.eq(torrent.paused),
+                torrents::folder.eq(&torrent.folder),
                 torrents::position.eq(last.map_or(0, |last| last + 1)),
             ))
             .execute(conn)
@@ -73,6 +76,14 @@ impl Db {
             .select(torrents::torrent_file)
             .first(&mut *self.conn())
             .with_context(|| format!("reading the torrent file of {info_hash}"))
+    }
+
+    pub fn folder(&self, info_hash: &str) -> anyhow::Result<Option<String>> {
+        torrents::table
+            .find(info_hash)
+            .select(torrents::folder)
+            .first(&mut *self.conn())
+            .with_context(|| format!("reading the folder of {info_hash}"))
     }
 
     pub fn set_paused(&self, info_hash: &str, paused: bool) -> anyhow::Result<()> {
@@ -219,6 +230,7 @@ mod tests {
             name: format!("{info_hash}.iso"),
             total_bytes: 4096,
             paused: false,
+            folder: None,
         }
     }
 
@@ -288,6 +300,22 @@ mod tests {
 
         assert_eq!(db.torrent_file("bbbb").unwrap(), b"second file");
         assert!(db.torrent_file("cccc").is_err());
+    }
+
+    #[test]
+    fn stores_the_folder_of_each_torrent() {
+        let db = memory_db();
+        let elsewhere = StoredTorrent {
+            folder: Some("/disk/movies".to_owned()),
+            ..torrent("bbbb")
+        };
+        db.insert(&torrent("aaaa"), b"first file").unwrap();
+        db.insert(&elsewhere, b"second file").unwrap();
+
+        assert_eq!(db.folder("aaaa").unwrap(), None);
+        assert_eq!(db.folder("bbbb").unwrap(), elsewhere.folder);
+        assert!(db.folder("cccc").is_err());
+        assert_eq!(db.list().unwrap(), [torrent("aaaa"), elsewhere]);
     }
 
     #[test]
@@ -516,7 +544,8 @@ mod tests {
                 paused INTEGER NOT NULL DEFAULT 0,
                 added_at INTEGER NOT NULL DEFAULT (unixepoch()),
                 position INTEGER NOT NULL DEFAULT 0,
-                folder TEXT
+                folder TEXT,
+                comment TEXT
             );
             INSERT INTO new_torrents SELECT *, NULL FROM torrents;
             DROP TABLE torrents;

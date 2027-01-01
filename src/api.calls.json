@@ -30,9 +30,11 @@
         ["off", "off", "off", "off", "off", "off", "off", "off", "active", "active", "active", "active", "active", "active", "active", "active", "downloading", "downloading", "downloading", "downloading", "seeding", "seeding", "seeding", "seeding"],
         ["off", "off", "off", "off", "off", "off", "off", "off", "active", "active", "active", "active", "active", "active", "active", "active", "downloading", "downloading", "downloading", "downloading", "seeding", "seeding", "seeding", "seeding"]
       ],
-      "maxDownloads": 5
+      "maxDownloads": 5,
+      "downloadFolder": "missing"
     }
   },
+  "set_download_folder": { "folder": "missing" },
   "automation_status": {},
   "cancel_after_downloads": {}
 }

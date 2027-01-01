@@ -28,6 +28,7 @@ There are no installers for Windows or Linux yet, but you can [build the app](#b
 ## Features
 
 - Add one or more `.torrent` files from a file dialog.
+- Choose where torrents are downloaded. Dandelion asks the first time it opens, suggests the Downloads folder of the system, and lets you change it in the preferences.
 - Paste a magnet link, an info hash or the address of a `.torrent` file at the top of the window, and press Enter or the + button.
 - A download queue: the torrents at the top of the list go first, three at a time, and the others wait. You can change that number or remove the limit in the preferences. A download that receives nothing for a minute stops counting, so it does not hold back the next one.
 - Drag a torrent up or down to change its priority, or press Alt with the up or down arrow.
@@ -101,7 +102,7 @@ The macOS app is signed ad hoc, without an Apple Developer ID, and is not notari
 ## Where things are stored
 
 - The torrent list is `torrents.db` in the app data directory. On macOS that is `~/Library/Application Support/com.dandelion.desktop/torrents.db`.
-- Downloaded files go to the system Downloads folder.
+- Downloaded files go to the folder you chose. A torrent with several files gets its own folder inside it.
 
 The database keeps a copy of each `.torrent` file, so the original can be moved or deleted after adding it. For a magnet link, it keeps the one received from other peers.
 
@@ -128,8 +129,9 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 - A magnet link is added once another peer sends the list of its files. If nobody does in a minute, Dandelion says so and keeps the link there to try again.
 - A magnet link downloads every file of its torrent, even if the link asks for only some. You can choose them in the settings of the torrent.
 - Magnet links have to be pasted: clicking one in the browser does not open Dandelion. Those that are only for BitTorrent v2 do not work.
-- The download folder cannot be changed.
-- A file in the Downloads folder with the same name as one in the torrent is checked and reused, and the parts that do not match are overwritten.
+- Changing the download folder is only for new torrents. Those already in the list stay in the folder they were added to, and cannot be moved from Dandelion.
+- If the disk of a torrent is not connected when Dandelion opens, the torrent shows an error. Connect the disk and open Dandelion again.
+- A file in the download folder with the same name as one in the torrent is checked and reused, and the parts that do not match are overwritten.
 - Files are checked again every time the app starts, which takes a while for large torrents.
 - Deleting the downloaded files of a torrent is permanent: they do not go to the Trash.
 - Changing the speed limit of a torrent checks its files again before it goes on.

@@ -64,6 +64,8 @@ export interface AppSettings {
   schedule: SlotMode[][];
   /** How many torrents download at the same time. `null` means no limit. */
   maxDownloads: number | null;
+  /** Where new torrents download to. `null` until the user answers. */
+  downloadFolder: string | null;
 }
 
 export interface AutomationStatus {
@@ -153,6 +155,11 @@ export function appSettings(): Promise<AppSettings> {
 
 export function updateAppSettings(settings: AppSettings): Promise<void> {
   return invoke("update_app_settings", { settings });
+}
+
+/** Changes only the folder of new torrents, and keeps the other preferences. */
+export function setDownloadFolder(folder: string): Promise<void> {
+  return invoke("set_download_folder", { folder });
 }
 
 export function automationStatus(): Promise<AutomationStatus> {

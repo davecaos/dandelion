@@ -25,6 +25,8 @@ export interface Backend {
   torrents: Torrent[];
   /** The files the user picks in the system dialog. */
   picked: string[];
+  /** The folder the user picks in the system dialog. `null` if they cancel it. */
+  pickedFolder: string | null;
   /** How long it takes to find the torrent of a link. */
   linkMs: number;
   options: TorrentOptions;
@@ -53,6 +55,17 @@ export function week(mode: SlotMode): SlotMode[][] {
   return Array.from({ length: 7 }, () => Array<SlotMode>(24).fill(mode));
 }
 
+/** The preferences of someone who has not chosen anything yet. */
+export function firstRun(): AppSettings {
+  return {
+    afterDownloads: "nothing",
+    scheduleEnabled: false,
+    schedule: week("active"),
+    maxDownloads: 3,
+    downloadFolder: null,
+  };
+}
+
 async function fakeRust(page: Page, backend: Partial<Backend>) {
   await page.addInitScript(
     ({
@@ -62,6 +75,7 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
       installMs,
       torrents,
       picked,
+      pickedFolder,
       linkMs,
       options,
       settings,
@@ -92,7 +106,9 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
           }
         },
         list_torrents: () => structuredClone(torrents),
-        "plugin:dialog|open": () => picked,
+        "plugin:dialog|open": ({ options }) =>
+          (options as { directory?: boolean }).directory ? pickedFolder : picked,
+        "plugin:path|resolve_directory": () => "/Users/ada/Downloads",
         add_torrent: ({ path }) => {
           if (path !== "/tmp/good.torrent") {
             throw "not a torrent file";
@@ -131,6 +147,12 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
           Object.assign(settings, changed);
           automation.afterDownloads = settings.afterDownloads;
         },
+        set_download_folder: ({ folder }) => {
+          if (folder === "/Volumes/gone") {
+            throw "the download folder is not there";
+          }
+          settings.downloadFolder = folder as string;
+        },
         automation_status: () => {
           const status = { ...automation };
           automation.failure = null;
@@ -148,6 +170,8 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
                 "installer",
                 "applications_icon",
                 "list_torrents",
+                "app_settings",
+                "plugin:path|resolve_directory",
                 "automation_status",
               ].includes(command)
             ) {
@@ -165,17 +189,13 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
       installMs: 0,
       torrents: [],
       picked: [],
+      pickedFolder: null,
       linkMs: 0,
       options: {
         settings: { downloadLimit: null, uploadLimit: null, onlyFiles: null },
         files: [],
       },
-      settings: {
-        afterDownloads: "nothing",
-        scheduleEnabled: false,
-        schedule: week("active"),
-        maxDownloads: 3,
-      },
+      settings: { ...firstRun(), downloadFolder: "/Users/ada/Downloads" },
       automation: { afterDownloads: "nothing", secondsLeft: null, failure: null },
       added: torrent("good"),
       ...backend,

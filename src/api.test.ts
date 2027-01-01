@@ -39,7 +39,9 @@ const CALL: Record<keyof typeof api, () => Promise<unknown>> = {
       scheduleEnabled: true,
       schedule: Array<api.SlotMode[]>(7).fill(DAY),
       maxDownloads: 5,
+      downloadFolder: "missing",
     }),
+  setDownloadFolder: () => api.setDownloadFolder("missing"),
   automationStatus: () => api.automationStatus(),
   cancelAfterDownloads: () => api.cancelAfterDownloads(),
 };

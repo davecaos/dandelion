@@ -5,6 +5,7 @@ import {
   WarningCircleIcon,
   XIcon,
 } from "@phosphor-icons/react";
+import { downloadDir } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   addLink,
@@ -18,6 +19,7 @@ import {
   removeTorrent,
   resumeTorrent,
   revealTorrent,
+  setDownloadFolder,
   torrentOptions,
   updateAppSettings,
   updateTorrentSettings,
@@ -33,6 +35,7 @@ import Header from "./components/Header";
 import { AFTER_DOWNLOADS_LABELS } from "./ui/afterDownloads";
 import AddForm from "./ui/AddForm";
 import Countdown from "./ui/Countdown";
+import FolderForm from "./ui/FolderForm";
 import PreferencesForm from "./ui/PreferencesForm";
 import RemoveForm from "./ui/RemoveForm";
 import SettingsForm from "./ui/SettingsForm";
@@ -58,6 +61,8 @@ function App() {
     options: TorrentOptions;
   } | null>(null);
   const [preferences, setPreferences] = useState<AppSettings | null>(null);
+  /** The folder to suggest, until the user chooses where to download. */
+  const [suggestedFolder, setSuggestedFolder] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Torrent | null>(null);
 
   async function refresh() {
@@ -76,11 +81,24 @@ function App() {
     }
   }
 
+  async function suggestFolder() {
+    try {
+      const { downloadFolder } = await appSettings();
+      if (downloadFolder === null) {
+        setSuggestedFolder(await downloadDir());
+      }
+    } catch (cause) {
+      setError(String(cause));
+    }
+  }
+
   useEffect(() => {
     const splashTime = new Promise((resolve) =>
       setTimeout(resolve, SPLASH_MIN_MS),
     );
-    Promise.all([refresh(), splashTime]).then(() => setReady(true));
+    Promise.all([refresh(), suggestFolder(), splashTime]).then(() =>
+      setReady(true),
+    );
     const timer = setInterval(refresh, REFRESH_INTERVAL_MS);
     return () => clearInterval(timer);
   }, []);
@@ -116,6 +134,21 @@ function App() {
     }
     await refresh();
     return worked;
+  }
+
+  function chooseFolder(
+    current: string | null,
+    onChosen: (folder: string) => void,
+  ) {
+    run(async () => {
+      const folder = await open({
+        directory: true,
+        defaultPath: current ?? undefined,
+      });
+      if (folder !== null) {
+        onChosen(folder);
+      }
+    });
   }
 
   function move(torrent: Torrent, index: number) {
@@ -206,6 +239,22 @@ function App() {
           />
         )}
       </main>
+      {suggestedFolder !== null && (
+        <Dialog
+          title="Download folder"
+          subtitle="Where do you want to save your torrents?"
+          wide
+        >
+          <FolderForm
+            defaultFolder={suggestedFolder}
+            onChooseFolder={chooseFolder}
+            onSave={async (folder) => {
+              await setDownloadFolder(folder);
+              setSuggestedFolder(null);
+            }}
+          />
+        </Dialog>
+      )}
       {removing !== null && (
         <Dialog
           title="Remove torrent"
@@ -246,6 +295,7 @@ function App() {
         >
           <PreferencesForm
             settings={preferences}
+            onChooseFolder={chooseFolder}
             onCancel={() => setPreferences(null)}
             onSave={(settings) => {
               setPreferences(null);
@@ -258,6 +308,7 @@ function App() {
         <Dialog
           title="Downloads finished"
           subtitle="There is nothing left to download"
+          ignoresKeyboard
         >
           <Countdown
             action={automation.afterDownloads}

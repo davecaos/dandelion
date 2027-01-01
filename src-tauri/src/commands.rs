@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::Context;
@@ -30,6 +31,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         update_torrent_settings,
         app_settings,
         update_app_settings,
+        set_download_folder,
         automation_status,
         cancel_after_downloads
     ]
@@ -163,6 +165,14 @@ pub async fn update_app_settings(
         .map_err(|error| error.to_string())?
         .and_then(|()| state.set_app_settings(&settings))
         .map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn set_download_folder(
+    folder: PathBuf,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.set_download_folder(folder).map_err(to_message)
 }
 
 #[tauri::command]
@@ -398,14 +408,28 @@ mod tests {
             "scheduleEnabled": false,
             "schedule": vec![["active"; 24]; 7],
             "maxDownloads": 3,
+            "downloadFolder": null,
         });
         assert_eq!(ui.call("app_settings", json!({})), Ok(defaults));
 
-        let update = calls_of_the_ui()["update_app_settings"].clone();
+        let mut update = calls_of_the_ui()["update_app_settings"].clone();
+        update["settings"]["downloadFolder"] = json!(std::env::temp_dir());
         ui.call("update_app_settings", update.clone()).unwrap();
 
         let saved = ui.call("app_settings", json!({})).unwrap();
         assert_eq!(saved, update["settings"]);
+    }
+
+    #[test]
+    fn saves_the_download_folder_without_changing_the_other_preferences() {
+        let ui = Ui::new(block_on(offline_state(&std::env::temp_dir())));
+        let mut expected = ui.call("app_settings", json!({})).unwrap();
+        expected["downloadFolder"] = json!(std::env::temp_dir());
+
+        let args = json!({ "folder": std::env::temp_dir() });
+        ui.call("set_download_folder", args).unwrap();
+
+        assert_eq!(ui.call("app_settings", json!({})), Ok(expected));
     }
 
     #[test]
@@ -442,6 +466,11 @@ mod tests {
                 "is not loaded",
             ),
             ("pause_torrent", json!({}), "infoHash"),
+            (
+                "set_download_folder",
+                json!({ "folder": "missing" }),
+                "is not there",
+            ),
             ("install", json!({}), "already installed"),
         ];
 

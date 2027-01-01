@@ -1,9 +1,10 @@
 import { useState } from "react";
-import type { FormEvent } from "react";
+import type { ComponentProps, FormEvent } from "react";
 import { CaretDownIcon } from "@phosphor-icons/react";
 import type { AfterDownloads, AppSettings, SlotMode } from "../api";
 import Switch from "../components/Switch";
 import { AFTER_DOWNLOADS_LABELS } from "./afterDownloads";
+import FolderPicker from "./FolderPicker";
 import ModePicker from "./ModePicker";
 import ScheduleGrid from "./ScheduleGrid";
 
@@ -12,11 +13,18 @@ const MAX_DOWNLOADS = 4294967295;
 
 interface Props {
   settings: AppSettings;
+  onChooseFolder: ComponentProps<typeof FolderPicker>["onChooseFolder"];
   onCancel: () => void;
   onSave: (settings: AppSettings) => void;
 }
 
-function PreferencesForm({ settings, onCancel, onSave }: Props) {
+function PreferencesForm({
+  settings,
+  onChooseFolder,
+  onCancel,
+  onSave,
+}: Props) {
+  const [downloadFolder, setDownloadFolder] = useState(settings.downloadFolder);
   const [afterDownloads, setAfterDownloads] = useState(settings.afterDownloads);
   const [schedule, setSchedule] = useState(settings.schedule);
   const [brush, setBrush] = useState<SlotMode>("active");
@@ -33,6 +41,7 @@ function PreferencesForm({ settings, onCancel, onSave }: Props) {
       scheduleEnabled,
       schedule,
       maxDownloads: max === "" ? null : Number(max),
+      downloadFolder,
     });
   }
 
@@ -43,6 +52,15 @@ function PreferencesForm({ settings, onCancel, onSave }: Props) {
 
   return (
     <form onSubmit={save}>
+      <h3 className="mb-2">Download folder</h3>
+      <FolderPicker
+        folder={downloadFolder}
+        onChange={setDownloadFolder}
+        onChooseFolder={onChooseFolder}
+      />
+      <p className="mb-3 text-sm opacity-70">
+        For new torrents. The ones in the list stay where they are.
+      </p>
       <label className="mb-2 flex items-center gap-2">
         Downloads at the same time
         <input

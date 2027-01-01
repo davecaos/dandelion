@@ -20,8 +20,10 @@ function renderForm(settings: Partial<AppSettings> = {}) {
         scheduleEnabled: true,
         schedule: week("active"),
         maxDownloads: 3,
+        downloadFolder: "/Users/ada/Downloads",
         ...settings,
       }}
+      onChooseFolder={(_, onChosen) => onChosen("/Users/ada/Movies")}
       onCancel={onCancel}
       onSave={onSave}
     />,
@@ -60,7 +62,19 @@ test("saves what to do when the downloads finish", async () => {
     scheduleEnabled: true,
     schedule: week("active"),
     maxDownloads: 3,
+    downloadFolder: "/Users/ada/Downloads",
   });
+});
+
+test("saves the chosen download folder", async () => {
+  const { user, onSave } = renderForm();
+  expect(screen.getByText("/Users/ada/Downloads")).not.toBeNull();
+
+  await user.click(button("Change folder"));
+  expect(screen.getByText("/Users/ada/Movies")).not.toBeNull();
+  await user.click(button("Save"));
+
+  expect(onSave.mock.lastCall![0].downloadFolder).toBe("/Users/ada/Movies");
 });
 
 test.each([

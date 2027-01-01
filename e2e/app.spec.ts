@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { BURST_MS } from "../src/ui/Flowers";
-import { calls, openApp, openInstaller, torrent, week } from "./fakeBackend";
+import { calls, firstRun, openApp, openInstaller, torrent, week } from "./fakeBackend";
 
 test("shows an empty list after the loading animation", async ({ page }) => {
   await openApp(page);
@@ -9,6 +9,95 @@ test("shows an empty list after the loading animation", async ({ page }) => {
   await expect(page.getByRole("status", { name: "Loading" })).toBeHidden();
   await expect(page.getByRole("heading", { name: "Dandelion" })).toBeVisible();
   await expect(page.getByText("No torrents yet.")).toBeVisible();
+});
+
+test("asks for the download folder the first time, with the keyboard too", async ({
+  page,
+}) => {
+  await openApp(page, { settings: firstRun() });
+  const dialog = page.getByRole("dialog", { name: "Download folder" });
+  const accept = dialog.getByRole("button", { name: "Use this folder" });
+  await expect(dialog).toContainText("/Users/ada/Downloads");
+
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await accept.focus();
+  await page.keyboard.press("Enter");
+
+  await expect(dialog).toBeHidden();
+  expect(await calls(page)).toEqual([
+    ["set_download_folder", { folder: "/Users/ada/Downloads" }],
+  ]);
+});
+
+test("does not ask for the download folder again", async ({ page }) => {
+  await openApp(page);
+
+  await expect(page.getByText("No torrents yet.")).toBeVisible();
+  await expect(page.getByRole("dialog")).toBeHidden();
+});
+
+test("downloads to another folder chosen the first time", async ({ page }) => {
+  await openApp(page, { settings: firstRun(), pickedFolder: "/Users/ada/Movies" });
+  const dialog = page.getByRole("dialog", { name: "Download folder" });
+
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+  await expect(dialog).toContainText("/Users/ada/Movies");
+  await dialog.getByRole("button", { name: "Use this folder" }).click();
+
+  await expect(dialog).toBeHidden();
+  expect(await calls(page)).toEqual([
+    [
+      "plugin:dialog|open",
+      { options: { directory: true, defaultPath: "/Users/ada/Downloads" } },
+    ],
+    ["set_download_folder", { folder: "/Users/ada/Movies" }],
+  ]);
+});
+
+test("keeps asking for the download folder if it could not be saved", async ({
+  page,
+}) => {
+  await openApp(page, { settings: firstRun(), pickedFolder: "/Volumes/gone" });
+  const dialog = page.getByRole("dialog", { name: "Download folder" });
+
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+  await expect(dialog).toContainText("/Volumes/gone");
+  await dialog.getByRole("button", { name: "Use this folder" }).click();
+
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "the download folder is not there",
+  );
+  await expect(dialog).toBeVisible();
+});
+
+test("changes the download folder in the preferences", async ({ page }) => {
+  await openApp(page, { pickedFolder: "/Users/ada/Movies" });
+  const dialog = page.getByRole("dialog", { name: "Preferences" });
+
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await expect(dialog).toContainText("/Users/ada/Downloads");
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+  await expect(dialog).toContainText("/Users/ada/Movies");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await expect(dialog).toContainText("/Users/ada/Movies");
+});
+
+test("keeps the download folder when the system dialog is cancelled", async ({
+  page,
+}) => {
+  await openApp(page, { pickedFolder: null });
+  const dialog = page.getByRole("dialog", { name: "Preferences" });
+
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+
+  await expect.poll(() => calls(page)).toHaveLength(1);
+  await expect(dialog).toContainText("/Users/ada/Downloads");
 });
 
 test("adds the chosen torrents and reports the ones that fail", async ({
@@ -371,7 +460,6 @@ test("changes the preferences by dragging over the schedule", async ({
   schedule[0].fill("off", 1, 3);
   schedule[1][2] = "off";
   expect(await calls(page)).toEqual([
-    ["app_settings", {}],
     [
       "update_app_settings",
       {
@@ -380,6 +468,7 @@ test("changes the preferences by dragging over the schedule", async ({
           scheduleEnabled: true,
           schedule,
           maxDownloads: 3,
+          downloadFolder: "/Users/ada/Downloads",
         },
       },
     ],
@@ -414,10 +503,7 @@ test("closes the preferences with Escape without saving them", async ({
 
   await page.getByRole("button", { name: "Preferences" }).click();
   await expect(action).toHaveValue("nothing");
-  expect(await calls(page)).toEqual([
-    ["app_settings", {}],
-    ["app_settings", {}],
-  ]);
+  expect(await calls(page)).toEqual([]);
 });
 
 test("reports preferences that could not be saved", async ({ page }) => {

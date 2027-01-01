@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::num::NonZeroU32;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Local, Timelike};
@@ -39,6 +40,8 @@ pub struct AppSettings {
     pub schedule: [[SlotMode; 24]; 7],
     /// How many torrents download at the same time. `None` means no limit.
     pub max_downloads: Option<NonZeroU32>,
+    /// Where new torrents download to. `None` until the user answers.
+    pub download_folder: Option<PathBuf>,
 }
 
 impl Default for AppSettings {
@@ -48,6 +51,7 @@ impl Default for AppSettings {
             schedule_enabled: false,
             schedule: Default::default(),
             max_downloads: DEFAULT_MAX_DOWNLOADS,
+            download_folder: None,
         }
     }
 }
@@ -245,6 +249,7 @@ mod tests {
             "scheduleEnabled": true,
             "schedule": vec![["off"; 24]; 7],
             "maxDownloads": null,
+            "downloadFolder": "/disk/movies",
         }))
         .unwrap();
 
@@ -255,6 +260,7 @@ mod tests {
                 schedule_enabled: true,
                 schedule: [[SlotMode::Off; 24]; 7],
                 max_downloads: None,
+                download_folder: Some("/disk/movies".into()),
             }
         );
     }

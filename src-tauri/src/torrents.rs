@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -161,6 +162,45 @@ fn file_kind(files: &FileInfos) -> FileKind {
     }
 }
 
+/// The folder that was chosen for a torrent. One with several files has its own inside it.
+fn chosen_folder(handle: &ManagedTorrent) -> anyhow::Result<PathBuf> {
+    let folder = handle.output_folder();
+    if handle.with_metadata(|metadata| metadata.file_infos.len())? < 2 {
+        return Ok(folder.to_owned());
+    }
+    let parent = folder.parent().context("the torrent has no folder")?;
+    Ok(parent.to_owned())
+}
+
+/// Deletes files, and the folders inside `root` that are left empty. Returns what went wrong.
+fn delete_files(files: &[PathBuf], root: &Path) -> Vec<String> {
+    let mut failures = Vec::new();
+    for file in files {
+        match std::fs::remove_file(file) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                failures.push(format!("{}: {error}", file.display()));
+            }
+            _ => {}
+        }
+        for folder in file.ancestors().skip(1).take_while(|path| *path != root) {
+            // It fails when there is something else in the folder, which has to stay.
+            if std::fs::remove_dir(folder).is_err() {
+                break;
+            }
+        }
+    }
+    failures
+}
+
+fn check_folder(folder: &Path) -> anyhow::Result<()> {
+    ensure!(
+        folder.is_absolute() && folder.is_dir(),
+        "the download folder {} is not there, choose another one in the preferences",
+        folder.display()
+    );
+    Ok(())
+}
+
 fn downloaded_files(handle: &ManagedTorrent) -> anyhow::Result<Vec<PathBuf>> {
     handle.with_metadata(|metadata| {
         metadata
@@ -182,6 +222,8 @@ fn first_free_port(mut ports: Range<u16>) -> Option<u16> {
 
 pub struct AppState {
     session: Arc<Session>,
+    /// The Downloads folder of the system, which the session uses by default.
+    default_folder: PathBuf,
     db: Db,
     restore_errors: HashMap<String, String>,
     /// Held while torrents are paused, resumed, moved, reloaded or removed, so that `tick` never sees
@@ -198,7 +240,7 @@ impl AppState {
         let port = first_free_port(LISTEN_PORTS)
             .with_context(|| format!("no free TCP port in {LISTEN_PORTS:?}"))?;
         let session = Session::new_with_opts(
-            download_dir,
+            download_dir.clone(),
             SessionOptions {
                 dht: Some(DhtSessionConfig {
                     persistence: None,
@@ -223,6 +265,7 @@ impl AppState {
         }
         Ok(Self {
             session,
+            default_folder: download_dir,
             db,
             restore_errors,
             changing: async_runtime::Mutex::default(),
@@ -285,8 +328,13 @@ impl AppState {
         torrent_file: Vec<u8>,
         initial_peers: Vec<SocketAddr>,
     ) -> anyhow::Result<()> {
+        let folder = self.folder_for(&torrent_file).await?;
+        let folder = folder
+            .to_str()
+            .with_context(|| format!("{} is not valid UTF-8", folder.display()))?;
         let options = AddTorrentOptions {
             overwrite: true,
+            output_folder: Some(folder.to_owned()),
             initial_peers: Some(initial_peers),
             ..Default::default()
         };
@@ -306,6 +354,7 @@ impl AppState {
             name: handle.name().unwrap_or_else(|| info_hash.as_string()),
             total_bytes: handle.stats().total_bytes,
             paused: false,
+            folder: Some(folder.to_owned()),
         };
         if let Err(error) = self.db.insert(&torrent, &torrent_file) {
             let removed = self.session.delete(info_hash.into(), false).await;
@@ -317,6 +366,27 @@ impl AppState {
             });
         }
         Ok(())
+    }
+
+    /// Where a new torrent downloads to. librqbit only gives a torrent with several files a folder of
+    /// its own inside the default one, so this moves it to the one the user chose.
+    async fn folder_for(&self, torrent_file: &[u8]) -> anyhow::Result<PathBuf> {
+        let options = AddTorrentOptions {
+            list_only: true,
+            ..Default::default()
+        };
+        let torrent = AddTorrent::from_bytes(torrent_file.to_vec());
+        let AddTorrentResponse::ListOnly(found) =
+            self.session.add_torrent(torrent, Some(options)).await?
+        else {
+            unreachable!("list_only is set");
+        };
+        let Some(chosen) = self.db.app_settings()?.download_folder else {
+            return Ok(found.output_folder);
+        };
+        check_folder(&chosen)?;
+        let own = found.output_folder.strip_prefix(&self.default_folder)?;
+        Ok(chosen.join(own))
     }
 
     pub fn list(&self, slot: Slot) -> anyhow::Result<Vec<TorrentView>> {
@@ -428,7 +498,19 @@ impl AppState {
     }
 
     pub fn set_app_settings(&self, settings: &AppSettings) -> anyhow::Result<()> {
+        let folder = &settings.download_folder;
+        // The saved one can be in a disk that is not connected now.
+        if *folder != self.db.app_settings()?.download_folder {
+            folder.as_deref().map_or(Ok(()), check_folder)?;
+        }
         self.db.set_app_settings(settings)
+    }
+
+    pub fn set_download_folder(&self, folder: PathBuf) -> anyhow::Result<()> {
+        self.set_app_settings(&AppSettings {
+            download_folder: Some(folder),
+            ..self.db.app_settings()?
+        })
     }
 
     pub fn automation_status(&self, now: Instant) -> anyhow::Result<AutomationStatus> {
@@ -462,28 +544,26 @@ impl AppState {
 
     pub async fn remove(&self, info_hash: &str, delete_files: bool) -> anyhow::Result<()> {
         let _changing = self.changing.lock().await;
-        let mut files = Vec::new();
-        if let Some(handle) = self.handle(info_hash)? {
-            if delete_files {
-                files = downloaded_files(&handle)?;
-            }
-            self.session
-                .delete(handle.id().into(), delete_files)
-                .await?;
-        } else {
-            ensure!(
-                !delete_files,
-                "the torrent is not loaded, so its files cannot be deleted"
-            );
+        let handle = self.handle(info_hash)?;
+        ensure!(
+            handle.is_some() || !delete_files,
+            "the torrent is not loaded, so its files cannot be deleted"
+        );
+        if let Some(handle) = &handle {
+            self.session.delete(handle.id().into(), false).await?;
         }
         self.db.delete(info_hash)?;
 
-        // librqbit only logs the files it fails to delete.
-        files.retain(|file| file.exists());
-        ensure!(
-            files.is_empty(),
-            "the torrent was removed, but these files could not be deleted: {files:?}"
-        );
+        if let Some(handle) = handle.filter(|_| delete_files) {
+            // librqbit would also delete the folder the user chose, if nothing else is in it.
+            let failures =
+                self::delete_files(&downloaded_files(&handle)?, &chosen_folder(&handle)?);
+            ensure!(
+                failures.is_empty(),
+                "the torrent was removed, but these files could not be deleted: {}",
+                failures.join(", ")
+            );
+        }
         Ok(())
     }
 
@@ -577,6 +657,7 @@ async fn load(
     let options = AddTorrentOptions {
         overwrite: true,
         paused,
+        output_folder: db.folder(info_hash)?,
         ratelimits: settings.limits(),
         only_files: settings.only_files,
         ..Default::default()
@@ -625,6 +706,7 @@ pub(crate) mod tests {
             name: "debian.iso".to_owned(),
             total_bytes: 4096,
             paused: false,
+            folder: None,
         }
     }
 
@@ -788,6 +870,7 @@ pub(crate) mod tests {
         .unwrap();
         AppState {
             session,
+            default_folder: download_dir.to_owned(),
             db: Db::open(Path::new(":memory:")).unwrap(),
             restore_errors: HashMap::new(),
             changing: async_runtime::Mutex::default(),
@@ -1296,6 +1379,120 @@ pub(crate) mod tests {
 
             assert!(!show.dir.join("show").exists());
             assert!(show.dir.exists());
+        });
+    }
+
+    #[test]
+    fn downloads_new_torrents_to_the_chosen_folder_and_leaves_the_others_where_they_are() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("folder").await;
+            let state = offline_state(&show.dir).await;
+            let add = async |path: &Path| state.add(path.to_str().unwrap()).await;
+            let folder_of = |info_hash: &str| {
+                let handle = state.loaded_handle(info_hash).unwrap();
+                handle.output_folder().to_owned()
+            };
+            let movie = show.dir.join("movie.mkv");
+            std::fs::write(&movie, vec![3; PIECE as usize]).unwrap();
+            let (movie_torrent, movie_hash) = write_torrent(&movie).await;
+            let song = show.dir.join("song.mp3");
+            std::fs::write(&song, vec![4; PIECE as usize]).unwrap();
+            let (song_torrent, song_hash) = write_torrent(&song).await;
+            let chosen = show.dir.join("chosen");
+            std::fs::create_dir(&chosen).unwrap();
+
+            add(&song_torrent).await.unwrap();
+            state.set_download_folder(chosen.clone()).unwrap();
+            add(&show.torrent_path).await.unwrap();
+            add(&movie_torrent).await.unwrap();
+
+            assert_eq!(folder_of(&song_hash), show.dir);
+            assert_eq!(folder_of(&show.info_hash), chosen.join("show"));
+            assert_eq!(folder_of(&movie_hash), chosen);
+
+            state.set_download_folder(show.dir.clone()).unwrap();
+            for info_hash in [&song_hash, &show.info_hash, &movie_hash] {
+                let before = folder_of(info_hash);
+                let handle = state.loaded_handle(info_hash).unwrap();
+                handle.wait_until_initialized().await.unwrap();
+                let id = handle.id().into();
+                state.session.delete(id, false).await.unwrap();
+                load(&state.session, &state.db, info_hash, false)
+                    .await
+                    .unwrap();
+                assert_eq!(folder_of(info_hash), before);
+            }
+        });
+    }
+
+    #[test]
+    fn loads_a_torrent_without_a_folder_from_the_default_one() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("old-row").await;
+            let state = offline_state(&show.dir).await;
+            let old = StoredTorrent {
+                info_hash: show.info_hash.clone(),
+                ..stored()
+            };
+            let torrent_file = std::fs::read(&show.torrent_path).unwrap();
+            state.db.insert(&old, &torrent_file).unwrap();
+
+            load(&state.session, &state.db, &show.info_hash, false)
+                .await
+                .unwrap();
+
+            let handle = state.loaded_handle(&show.info_hash).unwrap();
+            assert_eq!(handle.output_folder(), show.dir.join("show"));
+        });
+    }
+
+    #[test]
+    fn keeps_the_chosen_folder_when_deleting_files_leaves_it_empty() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("empty-folder").await;
+            let state = &show.state;
+            let movie = show.dir.join("movie.mkv");
+            std::fs::write(&movie, vec![3; PIECE as usize]).unwrap();
+            let (movie_torrent, movie_hash) = write_torrent(&movie).await;
+            let chosen = show.dir.join("chosen");
+            std::fs::create_dir(&chosen).unwrap();
+            state.set_download_folder(chosen.clone()).unwrap();
+            state.add(movie_torrent.to_str().unwrap()).await.unwrap();
+            let handle = state.loaded_handle(&movie_hash).unwrap();
+            handle.wait_until_initialized().await.unwrap();
+            assert!(chosen.join("movie.mkv").exists());
+
+            state.remove(&movie_hash, true).await.unwrap();
+
+            assert!(!chosen.join("movie.mkv").exists());
+            assert!(chosen.exists());
+            assert!(movie.exists());
+        });
+    }
+
+    #[test]
+    fn rejects_a_download_folder_that_is_not_there() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("lost-folder").await;
+            let state = offline_state(&show.dir).await;
+            let chosen = show.dir.join("chosen");
+            assert!(state.set_download_folder(chosen.clone()).is_err());
+            assert!(state.set_download_folder("show".into()).is_err());
+            assert_eq!(state.app_settings().unwrap().download_folder, None);
+
+            std::fs::create_dir(&chosen).unwrap();
+            state.set_download_folder(chosen.clone()).unwrap();
+            std::fs::remove_dir(&chosen).unwrap();
+
+            let path = show.torrent_path.to_str().unwrap();
+            let error = state.add(path).await.unwrap_err().to_string();
+            assert!(error.contains("is not there"), "{error}");
+            assert!(!chosen.exists());
+            let settings = AppSettings {
+                max_downloads: None,
+                ..state.app_settings().unwrap()
+            };
+            state.set_app_settings(&settings).unwrap();
         });
     }
 

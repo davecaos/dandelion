@@ -33,11 +33,17 @@ React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqb
 ### Two sources of truth
 
 - **The librqbit session** knows what is happening now: progress, speeds, peers and state. It lives in memory only.
-- **The database** knows what must survive a restart: the `.torrent` file, whether it is paused, its place in the list, and its settings.
+- **The database** knows what must survive a restart: the `.torrent` file, the folder it downloads to, whether it is paused, its place in the list, and its settings.
 
 When the app starts, `AppState::new` reads the database and loads every torrent into the session, which checks the files already on disk. A torrent that cannot be loaded stays in the list as an error, and the others go on.
 
 `list` joins both into `TorrentView`, which is what the UI receives once a second. A torrent is identified everywhere by its info hash.
+
+### The download folder
+
+`download_folder` in `AppSettings` is only for new torrents. It is `None` until the user answers the dialog that the UI shows the first time.
+
+Each torrent keeps its own folder in the `folder` column, so changing the preference does not make the others download again. It is `NULL` in the torrents added before the folder could be chosen, which are in the Downloads folder of the system.
 
 ### Installing on macOS
 
@@ -94,7 +100,7 @@ The app's own commands need no entry in `capabilities/`. A plugin function calle
 - **Errors:** return them with `?`, and add `.with_context(...)` saying what was being done. The user reads that text. Use `ensure!` and `bail!` for rules that are not met.
 - **Data from the UI is not trusted.** Check it before saving it, as `TorrentSettings::validate` does.
 - **Types sent to the UI** derive `Serialize` with `#[serde(rename_all = "camelCase")]`, and have a matching type in `api.ts`.
-- **Only delete the user's files when they ask for it.** `remove_torrent` takes the answer from the UI as `delete_files`. Anything else that takes a torrent out of the session passes `false`.
+- **Only delete the user's files when they ask for it.** `remove_torrent` takes the answer from the UI as `delete_files`. Always pass `false` to `Session::delete`.
 - **Never open a downloaded file.** `reveal_torrent` only shows it in its folder, because a torrent can contain a program.
 
 ### Changing what is stored
@@ -105,13 +111,13 @@ The app's own commands need no entry in `capabilities/`. A plugin function calle
 
 To add a column, for example:
 
-1. Create `migrations/<date>-<time>_<name>/up.sql`, such as `migrations/2027-01-15-000000_add_folder/up.sql`:
+1. Create `migrations/<date>-<time>_<name>/up.sql`, such as `migrations/2027-01-15-000000_add_comment/up.sql`:
 
    ```sql
-   ALTER TABLE torrents ADD COLUMN folder TEXT;
+   ALTER TABLE torrents ADD COLUMN comment TEXT;
    ```
 
-2. Add the column to `src/schema.rs`: `folder -> Nullable<Text>`.
+2. Add the column to `src/schema.rs`: `comment -> Nullable<Text>`.
 3. Use it in `db.rs`. A query with a wrong column or type does not compile.
 
 Never edit or delete a migration that has been released, because databases that already applied it will not run it again. Each one runs in a transaction, so one that fails leaves the database as it was, and the app does not start.
@@ -123,6 +129,8 @@ Never edit or delete a migration that has been released, because databases that 
 - It only takes the speed limits of a torrent when it is added, so changing them removes the torrent from the session and loads it again.
 - A limit below 16 KiB/s makes every block fail.
 - The chosen files cannot be changed while a torrent is being checked, so in that state it is loaded again too.
+- It gives a torrent with several files a folder of its own only inside the default folder. With `output_folder` it uses that path as it is, so `folder_for` adds the folder.
+- When it deletes the files of a torrent, it also deletes the folder they were in if it is left empty, even if the user chose it. That is why `remove` deletes the files itself.
 - It reports speeds in MiB/s, although the field is called `mbps`.
 
 ## Tests and checks
