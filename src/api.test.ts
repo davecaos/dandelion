@@ -46,6 +46,8 @@ const CALL: Record<keyof typeof api, () => Promise<unknown>> = {
       downloadFolder: "missing",
     }),
   setDownloadFolder: () => api.setDownloadFolder("missing"),
+  openAtLogin: () => api.openAtLogin(),
+  setOpenAtLogin: () => api.setOpenAtLogin(true),
   automationStatus: () => api.automationStatus(),
   cancelAfterDownloads: () => api.cancelAfterDownloads(),
 };

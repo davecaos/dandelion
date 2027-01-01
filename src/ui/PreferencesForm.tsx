@@ -16,19 +16,23 @@ const MAX_DOWNLOADS = 4294967295;
 
 interface Props {
   settings: AppSettings;
+  /** `null` to not offer it. */
+  opensAtLogin: boolean | null;
   onChooseFolder: ComponentProps<typeof FolderPicker>["onChooseFolder"];
   onCancel: () => void;
-  onSave: (settings: AppSettings) => void;
+  onSave: (settings: AppSettings, opensAtLogin: boolean | null) => void;
 }
 
 function PreferencesForm({
   settings,
+  opensAtLogin: initialOpensAtLogin,
   onChooseFolder,
   onCancel,
   onSave,
 }: Props) {
   const [downloadFolder, setDownloadFolder] = useState(settings.downloadFolder);
   const [afterDownloads, setAfterDownloads] = useState(settings.afterDownloads);
+  const [opensAtLogin, setOpensAtLogin] = useState(initialOpensAtLogin);
   const [schedule, setSchedule] = useState(settings.schedule);
   const [brush, setBrush] = useState<SlotMode>("active");
   const [scheduleEnabled, setScheduleEnabled] = useState(
@@ -39,13 +43,16 @@ function PreferencesForm({
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const max = new FormData(event.currentTarget).get("maxDownloads");
-    onSave({
-      afterDownloads,
-      scheduleEnabled,
-      schedule,
-      maxDownloads: max === "" ? null : Number(max),
-      downloadFolder,
-    });
+    onSave(
+      {
+        afterDownloads,
+        scheduleEnabled,
+        schedule,
+        maxDownloads: max === "" ? null : Number(max),
+        downloadFolder,
+      },
+      opensAtLogin,
+    );
   }
 
   function toggleSchedule(enabled: boolean) {
@@ -99,6 +106,24 @@ function PreferencesForm({
       <p className="mb-3 text-sm opacity-70">
         It does not wait for seeding, and you have a minute to cancel it.
       </p>
+      {opensAtLogin !== null && (
+        <>
+          <div className="mb-2 flex items-center justify-between">
+            Open at login
+            <Switch
+              checked={opensAtLogin}
+              onChange={setOpensAtLogin}
+              label="Open at login"
+              onText="Enabled"
+              offText="Disabled"
+            />
+          </div>
+          <p className="mb-3 text-sm opacity-70">
+            After a restart, the downloads and the schedule go on when you log
+            in.
+          </p>
+        </>
+      )}
       <div className="mb-2 flex items-center justify-between">
         <button
           type="button"

@@ -4,6 +4,7 @@ mod db;
 mod discard;
 mod file_kind;
 mod install;
+mod login;
 mod power;
 mod queue;
 mod relocation;
@@ -21,6 +22,7 @@ use tauri_plugin_deep_link::DeepLinkExt;
 use tokio::time::timeout;
 
 use automation::{Slot, Step};
+use login::LoginItem;
 use power::Awake;
 use torrents::AppState;
 
@@ -55,6 +57,7 @@ pub fn run() {
                 app.path().download_dir()?,
             ))?;
             app.manage(state);
+            app.manage::<Box<dyn LoginItem>>(Box::new(login::System));
             #[cfg(unix)]
             exit_when_terminated(app.handle())?;
 

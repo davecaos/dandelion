@@ -41,6 +41,7 @@ There are no installers for Windows or Linux yet, but you can [build the app](#b
 - Pause, resume and remove a torrent. Removing asks whether to move the downloaded files to the Trash too.
 - Settings for each torrent: a download limit, an upload limit, the folder its files are in and which files to download. Changing the folder moves the files.
 - A weekly schedule for all torrents: for each hour, download and seed, only download, only seed, or neither. Turning it off keeps the hours you chose.
+- Dandelion can open when you log in, so the downloads and the schedule go on after a restart. You turn it on in the preferences. On a Mac it needs macOS 13 or newer.
 - When the downloads finish, Dandelion can quit, put the computer to sleep or shut it down. It gives you a minute to cancel.
 - The computer does not go to sleep on its own while something is downloading or being moved to another disk. The screen can still turn off.
 - The list is saved in a local SQLite database and restored when the app starts. Paused torrents stay paused, and the files are not checked again if they have not changed.
@@ -123,6 +124,7 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 - `src-tauri/src/automation.rs`: the weekly schedule, and when the downloads count as finished.
 - `src-tauri/src/queue.rs`: which torrents download now and which ones wait.
 - `src-tauri/src/power.rs`: quitting, sleeping and shutting down.
+- `src-tauri/src/login.rs`: opening the app when the user logs in.
 - `src-tauri/src/install.rs`: copying the app to Applications from the macOS disk image.
 - `src-tauri/src/storage.rs`: where each file of a torrent is, and hiding those that are not chosen.
 - `src-tauri/src/resume.rs`: telling whether the files changed since their progress was saved.
@@ -150,10 +152,13 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 - A file that you stop choosing stays in its place, partly downloaded, if the torrent reused files that were already there, shares a file with another one in the list, was added with a version of Dandelion that did not hide files, or was being checked or had an error.
 - A hidden file cannot be chosen again while there is another one in its place. Dandelion tells you which one, so that you can move it.
 - The app listens for peers on the first free TCP port from 4240 to 4259 and asks the router to forward it over UPnP.
-- The schedule does not open Dandelion or wake the computer. If you put the computer to sleep or close the lid of a laptop, the downloads stop.
+- The schedule only works while Dandelion is open, and closing its window quits it. Opening at login waits until you log in, and nothing wakes the computer. If you put the computer to sleep or close the lid of a laptop, the downloads stop.
 - The action for when the downloads finish needs at least one to finish while the app is open. It does not wait for seeding, or for torrents that are paused or have an error, but it does wait for those the schedule or the queue is holding back, and for files that are being moved to another disk.
 - On macOS, shutting down needs permission to control System Events. macOS asks for it when you choose that option, and may ask again after an update, because the app is not signed with an Apple Developer ID.
 - A shutdown is a normal one, so another app with unsaved changes can stop it.
+- If you turned off opening at login in the settings of macOS, turn it on there: macOS does not let Dandelion do it. Nobody has checked yet whether it still opens at login after installing a new version, because the app is not signed with an Apple Developer ID.
+- On Windows, the setup `.exe` of a new version removes the old one first, unless you choose otherwise, and that turns off opening at login.
+- On Linux, the preferences can show opening at login as enabled when it does not happen, for example if you moved the AppImage or turned it off in the settings of the desktop. Turn it off, save, and turn it on again. It does not work if you changed `XDG_CONFIG_HOME`.
 - On Windows, sleeping does not work on computers with Modern Standby, which includes many recent laptops. Dandelion tells you when you save that option.
 - On Linux, sleeping and shutting down need systemd, and a user who can do it without a password. Dandelion tells you when you save that option.
 - Nobody has tried it on Windows or Linux yet: there, only the build and the automatic tests are checked.

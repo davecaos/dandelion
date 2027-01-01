@@ -8,6 +8,7 @@ use tauri::{AppHandle, Runtime, State};
 
 use crate::automation::{AppSettings, AutomationStatus, Slot};
 use crate::install::{self, Installer};
+use crate::login::{self, LoginItem};
 use crate::power;
 use crate::settings::TorrentSettings;
 use crate::torrents::{to_message, AppState, TorrentOptions, TorrentView};
@@ -36,6 +37,8 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         app_settings,
         update_app_settings,
         set_download_folder,
+        open_at_login,
+        set_open_at_login,
         automation_status,
         cancel_after_downloads
     ]
@@ -214,6 +217,21 @@ pub async fn set_download_folder(
 }
 
 #[tauri::command]
+pub async fn open_at_login(
+    login_item: State<'_, Box<dyn LoginItem>>,
+) -> Result<Option<bool>, String> {
+    login_item.is_enabled().map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn set_open_at_login(
+    enabled: bool,
+    login_item: State<'_, Box<dyn LoginItem>>,
+) -> Result<(), String> {
+    login::set(&**login_item, enabled).map_err(to_message)
+}
+
+#[tauri::command]
 pub async fn automation_status(state: State<'_, AppState>) -> Result<AutomationStatus, String> {
     state.automation_status(Instant::now()).map_err(to_message)
 }
@@ -238,6 +256,7 @@ mod tests {
     use tauri::{WebviewWindow, WebviewWindowBuilder};
 
     use super::*;
+    use crate::login::tests::{Answer, FakeItem};
     use crate::torrents::tests::{offline_state, Show};
 
     /// What `src/api.ts` sends with each command. `src/api.test.ts` checks that it does.
@@ -249,8 +268,13 @@ mod tests {
 
     impl Ui {
         fn new(state: AppState) -> Self {
+            Self::with_login_item(state, FakeItem::new(Some(false), Answer::Allow))
+        }
+
+        fn with_login_item(state: AppState, login_item: FakeItem) -> Self {
             let app = mock_builder()
                 .manage(state)
+                .manage::<Box<dyn LoginItem>>(Box::new(login_item))
                 .invoke_handler(handler())
                 .build(mock_context(noop_assets()))
                 .unwrap();
@@ -501,6 +525,45 @@ mod tests {
         ui.call("set_download_folder", args).unwrap();
 
         assert_eq!(ui.call("app_settings", json!({})), Ok(expected));
+    }
+
+    #[test]
+    fn opens_at_login_while_it_is_turned_on() {
+        let ui = Ui::new(block_on(offline_state(&std::env::temp_dir())));
+        let opens_at_login = || ui.call("open_at_login", json!({}));
+        assert_eq!(opens_at_login(), Ok(json!(false)));
+
+        for enabled in [true, false] {
+            let args = json!({ "enabled": enabled });
+            assert_eq!(ui.call("set_open_at_login", args), Ok(Value::Null));
+            assert_eq!(opens_at_login(), Ok(json!(enabled)));
+        }
+    }
+
+    #[test]
+    fn reports_that_the_system_refuses_to_open_it_at_login() {
+        let ui = Ui::with_login_item(
+            block_on(offline_state(&std::env::temp_dir())),
+            FakeItem::new(Some(false), Answer::Fail),
+        );
+
+        let error = ui.call("set_open_at_login", json!({ "enabled": true }));
+
+        let text = error.unwrap_err();
+        let text = text.as_str().unwrap();
+        assert!(text.contains("settings of the system"), "{text}");
+        assert!(text.contains("status: 11"), "{text}");
+        assert_eq!(ui.call("open_at_login", json!({})), Ok(json!(false)));
+    }
+
+    #[test]
+    fn tells_the_ui_when_the_system_cannot_open_it_at_login() {
+        let ui = Ui::with_login_item(
+            block_on(offline_state(&std::env::temp_dir())),
+            FakeItem::new(None, Answer::Fail),
+        );
+
+        assert_eq!(ui.call("open_at_login", json!({})), Ok(Value::Null));
     }
 
     #[test]

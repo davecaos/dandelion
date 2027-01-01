@@ -189,6 +189,15 @@ export function setDownloadFolder(folder: string): Promise<void> {
   return invoke("set_download_folder", { folder });
 }
 
+/** `null` if this version of the system does not support it. */
+export function openAtLogin(): Promise<boolean | null> {
+  return invoke("open_at_login");
+}
+
+export function setOpenAtLogin(enabled: boolean): Promise<void> {
+  return invoke("set_open_at_login", { enabled });
+}
+
 export function automationStatus(): Promise<AutomationStatus> {
   return invoke("automation_status");
 }

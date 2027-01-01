@@ -27,6 +27,7 @@ React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqb
 | `src/relocation.rs` | Moves files to another folder, or copies them if it is in another disk.              |
 | `src/discard.rs`    | Finds the downloaded files of a torrent and moves them to the Trash.                 |
 | `src/power.rs`, `src/power/` | Quits the app, puts the computer to sleep or shuts it down, and keeps it awake while something downloads or is copied to another disk. There is one file for each system, and only the one for the current system is compiled. |
+| `src/login.rs`      | Makes the system open the app when the user logs in.                                 |
 | `src/install.rs`    | Copies the app to Applications when it runs from the macOS disk image.               |
 | `src/file_kind.rs`  | Tells the type of a file from its extension.                                         |
 | `tauri.conf.json`   | App name, window size, icons and build commands.                                     |
@@ -98,6 +99,16 @@ librqbit has no queue or priorities. `Queue` gives the places there are, `max_do
 Anything that adds, pauses, resumes, moves, reloads or removes a torrent holds the `changing` lock, so that `tick` never sees one halfway. `move_files` lets it go while it copies, and the torrent is in `unloaded` as `copying` meanwhile.
 
 To try quitting, sleeping or shutting down, remember that `power::run` really does it. Tests must not call it.
+
+### Opening at login
+
+Only the system knows whether it opens the app at login, because the user can also change it there. So it is not in `AppSettings`: `open_at_login` asks the system each time the preferences open, and the UI only calls `set_open_at_login` if the user changed it. [auto-launch](https://github.com/zzzgydi/auto-launch) does it with a login item on macOS 13 or newer, a value in the `Run` key of the user on Windows, and a file in `~/.config/autostart` on Linux. On an older macOS it answers `null`, and the preferences do not show it.
+
+`login::set` asks the system again after a change, because it can refuse it. macOS does that when the user turned the app off in its settings.
+
+`login::System` really changes the system, and a development build registers itself in the place of the installed app. If you turn it on to try it, turn it off afterwards. Tests use `FakeItem` instead.
+
+On Linux, auto-launch only looks at whether the file is there. It does not read what it opens or whether the desktop turned it off, and it ignores `XDG_CONFIG_HOME`.
 
 ## Adding a command
 

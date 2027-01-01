@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { AppSettings, SlotMode } from "../api";
 import PreferencesForm from "./PreferencesForm";
@@ -10,8 +11,11 @@ function week(mode: SlotMode): SlotMode[][] {
   return Array.from({ length: 7 }, () => Array<SlotMode>(24).fill(mode));
 }
 
-function renderForm(settings: Partial<AppSettings> = {}) {
-  const onSave = vi.fn<(settings: AppSettings) => void>();
+function renderForm(
+  settings: Partial<AppSettings> = {},
+  opensAtLogin: boolean | null = false,
+) {
+  const onSave = vi.fn<ComponentProps<typeof PreferencesForm>["onSave"]>();
   const onCancel = vi.fn();
   render(
     <PreferencesForm
@@ -23,6 +27,7 @@ function renderForm(settings: Partial<AppSettings> = {}) {
         downloadFolder: "/Users/ada/Downloads",
         ...settings,
       }}
+      opensAtLogin={opensAtLogin}
       onChooseFolder={(_, onChosen) => onChosen("/Users/ada/Movies")}
       onCancel={onCancel}
       onSave={onSave}
@@ -57,13 +62,36 @@ test("saves what to do when the downloads finish", async () => {
   );
   await user.click(button("Save"));
 
-  expect(onSave).toHaveBeenCalledExactlyOnceWith({
-    afterDownloads: "shutDown",
-    scheduleEnabled: true,
-    schedule: week("active"),
-    maxDownloads: 3,
-    downloadFolder: "/Users/ada/Downloads",
-  });
+  expect(onSave).toHaveBeenCalledExactlyOnceWith(
+    {
+      afterDownloads: "shutDown",
+      scheduleEnabled: true,
+      schedule: week("active"),
+      maxDownloads: 3,
+      downloadFolder: "/Users/ada/Downloads",
+    },
+    false,
+  );
+});
+
+test.each([true, false])("changes opening at login from %s", async (before) => {
+  const { user, onSave } = renderForm({}, before);
+  const toggle = screen.getByRole("switch", { name: "Open at login" });
+  expect(toggle.ariaChecked).toBe(String(before));
+
+  await user.click(toggle);
+  await user.click(button("Save"));
+
+  expect(onSave.mock.lastCall![1]).toBe(!before);
+});
+
+test("does not offer to open at login if it cannot be changed", async () => {
+  const { user, onSave } = renderForm({}, null);
+  expect(screen.queryByText("Open at login")).toBeNull();
+
+  await user.click(button("Save"));
+
+  expect(onSave.mock.lastCall![1]).toBeNull();
 });
 
 test("saves the chosen download folder", async () => {

@@ -797,6 +797,76 @@ test("changes the preferences by dragging over the schedule", async ({
   ]);
 });
 
+test("turns opening at login on and off in the preferences", async ({ page }) => {
+  await openApp(page);
+  const dialog = page.getByRole("dialog", { name: "Preferences" });
+  const toggle = dialog.getByRole("switch", { name: "Open at login" });
+
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await expect(toggle).not.toBeChecked();
+  expect(await calls(page)).toEqual([
+    ["update_app_settings", expect.anything()],
+    ["set_open_at_login", { enabled: true }],
+    ["update_app_settings", expect.anything()],
+    ["set_open_at_login", { enabled: false }],
+  ]);
+});
+
+test("saves the other preferences when the system does not let it open at login", async ({
+  page,
+}) => {
+  await openApp(page, { loginError: "turned off in the system" });
+  const dialog = page.getByRole("dialog", { name: "Preferences" });
+  const toggle = dialog.getByRole("switch", { name: "Open at login" });
+  const action = dialog.getByLabel("When downloads finish");
+
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await action.selectOption("quit");
+  await toggle.click();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("turned off in the system");
+
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await expect(action).toHaveValue("quit");
+  await expect(toggle).not.toBeChecked();
+});
+
+test("changes the other preferences when the system does not tell whether it opens at login", async ({
+  page,
+}) => {
+  await openApp(page, { loginReadError: "access denied" });
+  const dialog = page.getByRole("dialog", { name: "Preferences" });
+  const action = dialog.getByLabel("When downloads finish");
+
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await expect(page.getByRole("alert")).toContainText("access denied");
+  await expect(
+    dialog.getByRole("switch", { name: "Open at login" }),
+  ).toBeHidden();
+  await action.selectOption("quit");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+
+  expect(await calls(page)).toEqual([
+    [
+      "update_app_settings",
+      { settings: expect.objectContaining({ afterDownloads: "quit" }) },
+    ],
+  ]);
+});
+
 test("shows the text of the state the switch is in", async ({ page }) => {
   await openApp(page);
   await page.getByRole("button", { name: "Preferences" }).click();

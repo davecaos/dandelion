@@ -39,6 +39,8 @@
     }
   },
   "set_download_folder": { "folder": "missing" },
+  "open_at_login": {},
+  "set_open_at_login": { "enabled": true },
   "automation_status": {},
   "cancel_after_downloads": {}
 }

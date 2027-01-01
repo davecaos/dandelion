@@ -17,12 +17,14 @@ import {
   listTorrents,
   moveFiles,
   moveTorrent,
+  openAtLogin,
   pauseTorrent,
   removeTorrent,
   resumeTorrent,
   reuseFiles,
   revealTorrent,
   setDownloadFolder,
+  setOpenAtLogin,
   takeLink,
   torrentOptions,
   updateAppSettings,
@@ -71,7 +73,11 @@ function App() {
     torrent: Torrent;
     options: TorrentOptions;
   } | null>(null);
-  const [preferences, setPreferences] = useState<AppSettings | null>(null);
+  const [preferences, setPreferences] = useState<{
+    settings: AppSettings;
+    /** `null` if it cannot be changed from here. */
+    opensAtLogin: boolean | null;
+  } | null>(null);
   /** The folder to suggest, until the user chooses where to download. */
   const [suggestedFolder, setSuggestedFolder] = useState<string | null>(null);
   const [openedLink, setOpenedLink] = useState<string | null>(null);
@@ -213,7 +219,15 @@ function App() {
   }
 
   async function openPreferences() {
-    setPreferences(await appSettings());
+    const settings = await appSettings();
+    let opensAtLogin: boolean | null = null;
+    // The other preferences can still be changed if this one cannot be read.
+    try {
+      opensAtLogin = await openAtLogin();
+    } catch (cause) {
+      setError(String(cause));
+    }
+    setPreferences({ settings, opensAtLogin });
   }
 
   if (splash === "playing" || splash === "fading") {
@@ -389,12 +403,21 @@ function App() {
           onClose={() => setPreferences(null)}
         >
           <PreferencesForm
-            settings={preferences}
+            settings={preferences.settings}
+            opensAtLogin={preferences.opensAtLogin}
             onChooseFolder={chooseFolder}
             onCancel={() => setPreferences(null)}
-            onSave={(settings) => {
+            onSave={(settings, opensAtLogin) => {
               setPreferences(null);
-              run(() => updateAppSettings(settings));
+              run(async () => {
+                await updateAppSettings(settings);
+                if (
+                  opensAtLogin !== null &&
+                  opensAtLogin !== preferences.opensAtLogin
+                ) {
+                  await setOpenAtLogin(opensAtLogin);
+                }
+              });
             }}
           />
         </Dialog>

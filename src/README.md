@@ -20,7 +20,7 @@ App.tsx                     state, errors, and what each action does
     ├── ui/ExistingFilesForm.tsx  what to do with the files that are already there
     ├── ui/SettingsForm.tsx speed limits, folder and files of a torrent
     │   └── ui/FolderPicker.tsx
-    ├── ui/PreferencesForm.tsx  the folder, the queue, the schedule and the end of the downloads
+    ├── ui/PreferencesForm.tsx  the folder, the queue, the end of the downloads, opening at login and the schedule
     │   ├── ui/FolderPicker.tsx
     │   ├── components/Switch.tsx
     │   ├── ui/ScheduleGrid.tsx the weekly schedule

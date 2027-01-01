@@ -38,6 +38,11 @@ export interface Backend {
   added: Torrent;
   options: TorrentOptions;
   settings: AppSettings;
+  opensAtLogin: boolean | null;
+  /** Why the system does not tell whether the app opens at login. */
+  loginReadError: string | null;
+  /** Why the system does not let the app open at login. */
+  loginError: string | null;
   automation: AutomationStatus;
 }
 
@@ -88,6 +93,9 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
       openedLink,
       options,
       settings,
+      opensAtLogin,
+      loginReadError,
+      loginError,
       automation,
       added,
     }) => {
@@ -199,6 +207,18 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
           }
           settings.downloadFolder = folder as string;
         },
+        open_at_login: () => {
+          if (loginReadError !== null) {
+            throw loginReadError;
+          }
+          return opensAtLogin;
+        },
+        set_open_at_login: ({ enabled }) => {
+          if (loginError !== null) {
+            throw loginError;
+          }
+          opensAtLogin = enabled as boolean;
+        },
         automation_status: () => {
           const status = { ...automation };
           automation.failure = null;
@@ -218,6 +238,7 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
                 "list_torrents",
                 "take_link",
                 "app_settings",
+                "open_at_login",
                 "plugin:path|resolve_directory",
                 "automation_status",
               ].includes(command)
@@ -246,6 +267,9 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
         files: [{ id: 0, path: "movie.mkv", bytes: 4096 }],
       },
       settings: { ...firstRun(), downloadFolder: "/Users/ada/Downloads" },
+      opensAtLogin: false,
+      loginReadError: null,
+      loginError: null,
       automation: { afterDownloads: "nothing", secondsLeft: null, failure: null },
       added: torrent("good"),
       ...backend,
