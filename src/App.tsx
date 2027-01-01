@@ -30,8 +30,10 @@ import type {
   Torrent,
   TorrentOptions,
 } from "./api";
+import Button from "./components/Button";
 import Dialog from "./components/Dialog";
 import Header from "./components/Header";
+import IconButton from "./components/IconButton";
 import { AFTER_DOWNLOADS_LABELS } from "./ui/afterDownloads";
 import AddForm from "./ui/AddForm";
 import Countdown from "./ui/Countdown";
@@ -190,14 +192,12 @@ function App() {
                 onChooseFiles={() => run(chooseTorrents)}
                 onAddLink={(link) => run(() => addLink(link))}
               />
-              <button
-                className="p-2"
+              <IconButton
+                label="Preferences"
                 onClick={() => run(openPreferences)}
-                title="Preferences"
-                aria-label="Preferences"
               >
                 <GearSixIcon size={20} weight="bold" />
-              </button>
+              </IconButton>
             </div>
           </div>
         }
@@ -209,13 +209,13 @@ function App() {
         >
           <WarningCircleIcon className="shrink-0" size={24} />
           <span className="max-h-32 overflow-y-auto">{error}</span>
-          <button
+          <Button
             className="ml-auto shrink-0 px-3 py-1 text-sm"
             onClick={() => setError(null)}
           >
             <XIcon />
             Dismiss
-          </button>
+          </Button>
         </div>
       )}
       <main className="flex-1 overflow-y-auto px-8 py-4">

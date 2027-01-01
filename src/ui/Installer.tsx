@@ -175,7 +175,7 @@ function Installer({
         <div className="relative z-10 w-[122px] text-center">
           <div className="flex h-[166px] items-center">
             <button
-              className="block size-[122px] cursor-grab touch-none rounded-[27px] border-0 bg-transparent bg-linear-to-b/srgb from-[#5b3f9e] to-[#ff8f6b] p-0 shadow-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white active:cursor-grabbing disabled:opacity-100"
+              className="block size-[122px] cursor-grab touch-none rounded-[27px] border-0 bg-transparent bg-linear-to-b/srgb from-dusk to-dawn p-0 shadow-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white active:cursor-grabbing disabled:opacity-100"
               style={{ translate: `${position.x}px ${position.y}px` }}
               disabled={busy}
               onPointerDown={grab}

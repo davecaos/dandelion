@@ -1,4 +1,5 @@
 import type { AfterDownloads } from "../api";
+import Button from "../components/Button";
 import { AFTER_DOWNLOADS_LABELS } from "./afterDownloads";
 
 interface Props {
@@ -14,7 +15,7 @@ function Countdown({ action, secondsLeft, onCancel }: Props) {
         {AFTER_DOWNLOADS_LABELS[action]} in {secondsLeft} s
       </p>
       <div className="flex justify-end">
-        <button onClick={onCancel}>Cancel</button>
+        <Button onClick={onCancel}>Cancel</Button>
       </div>
     </>
   );

@@ -1,3 +1,5 @@
+import Button from "../components/Button";
+
 interface Props {
   onCancel: () => void;
   onRemove: (deleteFiles: boolean) => void;
@@ -11,11 +13,11 @@ function RemoveForm({ onCancel, onRemove }: Props) {
         good, without going to the Trash.
       </p>
       <div className="flex justify-end gap-2">
-        <button onClick={onCancel}>Cancel</button>
-        <button onClick={() => onRemove(false)}>Only the torrent</button>
-        <button className="text-danger" onClick={() => onRemove(true)}>
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button onClick={() => onRemove(false)}>Only the torrent</Button>
+        <Button danger onClick={() => onRemove(true)}>
           Torrent and files
-        </button>
+        </Button>
       </div>
     </>
   );

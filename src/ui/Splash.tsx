@@ -17,7 +17,7 @@ function Splash() {
 
   return (
     <div
-      className="fixed inset-0 bg-linear-to-b/srgb from-[#5b3f9e] to-[#ff8f6b]"
+      className="fixed inset-0 bg-linear-to-b/srgb from-dusk to-dawn"
       ref={container}
       role="status"
       aria-label="Loading"

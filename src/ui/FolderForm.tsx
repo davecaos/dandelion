@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ComponentProps } from "react";
+import Button from "../components/Button";
 import FolderPicker from "./FolderPicker";
 
 interface Props {
@@ -37,7 +38,9 @@ function FolderForm({ defaultFolder, onChooseFolder, onSave }: Props) {
         <p className="text-sm opacity-70">
           You can change it later in the preferences.
         </p>
-        <button className="shrink-0" onClick={save}>Use this folder</button>
+        <Button className="shrink-0" onClick={save}>
+          Use this folder
+        </Button>
       </div>
     </>
   );

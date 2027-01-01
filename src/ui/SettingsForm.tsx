@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import type { TorrentOptions, TorrentSettings } from "../api";
+import Button from "../components/Button";
+import TextField from "../components/TextField";
 import { formatBytes } from "../format";
 
 const KIBIBYTE = 1024;
@@ -58,8 +60,8 @@ function SettingsForm({ options, onCancel, onSave }: Props) {
       {LIMITS.map((limit) => (
         <label key={limit.name} className="mb-2 flex items-center gap-2">
           {limit.label}
-          <input
-            className="ml-auto w-33 rounded-md border border-neutral-500/40 bg-control px-2 py-1.5"
+          <TextField
+            className="ml-auto w-33"
             type="number"
             name={limit.name}
             min={MIN_LIMIT_KIB}
@@ -74,7 +76,7 @@ function SettingsForm({ options, onCancel, onSave }: Props) {
         Changing a limit checks the files again before the torrent goes on.
       </p>
       {files.length > 1 && (
-        <fieldset className="mb-4 max-h-[35vh] overflow-y-auto rounded-lg border border-neutral-500/40 px-3 py-2">
+        <fieldset className="mb-4 max-h-[35vh] overflow-y-auto rounded-lg border border-line px-3 py-2">
           <legend className="px-0.5">Files to download</legend>
           <label className="flex items-baseline gap-2">
             <input
@@ -104,12 +106,10 @@ function SettingsForm({ options, onCancel, onSave }: Props) {
         </fieldset>
       )}
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={onCancel}>
-          Cancel
-        </button>
-        <button type="submit" disabled={chosen.size === 0}>
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button type="submit" disabled={chosen.size === 0}>
           Save
-        </button>
+        </Button>
       </div>
     </form>
   );

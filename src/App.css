@@ -9,12 +9,16 @@
   --color-control-active: #e8e8e8;
   --color-accent: #396cd8;
   --color-danger: #c0392b;
+  --color-line: --alpha(var(--color-neutral-500) / 40%);
 
   --color-checking: #c9a227;
   --color-seeding: #3fa45b;
   --color-paused: #8e8e8e;
   --color-active: #0d9f90;
   --color-off: #a3a3a3;
+
+  --color-dusk: #5b3f9e;
+  --color-dawn: #ff8f6b;
 
   --animate-seed-burst: seed-burst cubic-bezier(0.1, 0.7, 0.3, 1) forwards;
 
@@ -39,10 +43,8 @@
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-  }
 
-  @media (prefers-color-scheme: dark) {
-    :root {
+    @variant dark {
       --color-page: #2f2f2f;
       --color-ink: #f6f6f6;
       --color-control: #0f0f0f98;
@@ -58,7 +60,7 @@
     align-items: center;
     gap: 0.4em;
     border: 1px solid transparent;
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     padding: 0.6em 1.2em;
     font-weight: 500;
     line-height: normal;

@@ -18,6 +18,7 @@ import {
 } from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
 import type { FileKind, Torrent, TorrentState } from "../api";
+import IconButton from "../components/IconButton";
 import Row from "../components/Row";
 import SortableList from "../components/SortableList";
 import { formatBytes } from "../format";
@@ -153,41 +154,21 @@ function TorrentList({
         actions={
           <>
             {(isActive(torrent.state) || isWaiting(torrent.state)) && (
-              <button
-                className="p-2"
-                onClick={() => onPause(torrent)}
-                title="Pause"
-                aria-label="Pause"
-              >
+              <IconButton label="Pause" onClick={() => onPause(torrent)}>
                 <PauseIcon size={18} />
-              </button>
+              </IconButton>
             )}
             {torrent.state === "paused" && (
-              <button
-                className="p-2"
-                onClick={() => onResume(torrent)}
-                title="Resume"
-                aria-label="Resume"
-              >
+              <IconButton label="Resume" onClick={() => onResume(torrent)}>
                 <PlayIcon size={18} />
-              </button>
+              </IconButton>
             )}
-            <button
-              className="p-2"
-              onClick={() => onRemove(torrent)}
-              title="Remove"
-              aria-label="Remove"
-            >
+            <IconButton label="Remove" onClick={() => onRemove(torrent)}>
               <TrashIcon size={18} />
-            </button>
-            <button
-              className="p-2"
-              onClick={() => onSettings(torrent)}
-              title="Settings"
-              aria-label="Settings"
-            >
+            </IconButton>
+            <IconButton label="Settings" onClick={() => onSettings(torrent)}>
               <DotsThreeVerticalIcon size={18} weight="bold" />
-            </button>
+            </IconButton>
           </>
         }
       >

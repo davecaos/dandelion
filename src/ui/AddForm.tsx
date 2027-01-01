@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { CircleNotchIcon, PlusIcon } from "@phosphor-icons/react";
+import IconButton from "../components/IconButton";
+import TextField from "../components/TextField";
 
 interface Props {
   onChooseFiles: () => void;
@@ -33,8 +35,8 @@ function AddForm({ onChooseFiles, onAddLink }: Props) {
       onSubmit={addLink}
       aria-busy={adding}
     >
-      <input
-        className={`min-w-0 flex-1 rounded-lg border border-neutral-500/40 bg-control px-3 py-1.5 outline-none ${hasLink ? "" : "focus:border-accent"}`}
+      <TextField
+        className={`min-w-0 flex-1 outline-none ${hasLink ? "" : "focus:border-accent"}`}
         type="text"
         value={text}
         onChange={(event) => setText(event.target.value)}
@@ -44,20 +46,18 @@ function AddForm({ onChooseFiles, onAddLink }: Props) {
         autoComplete="off"
         spellCheck={false}
       />
-      <button
-        className="p-2"
+      <IconButton
+        label={label}
         type={hasLink ? "submit" : "button"}
         onClick={hasLink ? undefined : onChooseFiles}
         disabled={adding}
-        title={label}
-        aria-label={label}
       >
         {adding ? (
           <CircleNotchIcon className="animate-spin" size={20} weight="bold" />
         ) : (
           <PlusIcon size={20} weight="bold" />
         )}
-      </button>
+      </IconButton>
     </form>
   );
 }

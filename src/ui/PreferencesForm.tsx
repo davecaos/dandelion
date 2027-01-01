@@ -2,7 +2,10 @@ import { useState } from "react";
 import type { ComponentProps, FormEvent } from "react";
 import { CaretDownIcon } from "@phosphor-icons/react";
 import type { AfterDownloads, AppSettings, SlotMode } from "../api";
+import Button from "../components/Button";
+import Select from "../components/Select";
 import Switch from "../components/Switch";
+import TextField from "../components/TextField";
 import { AFTER_DOWNLOADS_LABELS } from "./afterDownloads";
 import FolderPicker from "./FolderPicker";
 import ModePicker from "./ModePicker";
@@ -63,8 +66,8 @@ function PreferencesForm({
       </p>
       <label className="mb-2 flex items-center gap-2">
         Downloads at the same time
-        <input
-          className="ml-auto w-33 rounded-md border border-neutral-500/40 bg-control px-2 py-1.5"
+        <TextField
+          className="ml-auto w-33"
           type="number"
           name="maxDownloads"
           min={1}
@@ -79,8 +82,8 @@ function PreferencesForm({
       </p>
       <label className="mb-2 flex items-center gap-2">
         When downloads finish
-        <select
-          className="ml-auto rounded-md border border-neutral-500/40 bg-control px-2 py-1.5"
+        <Select
+          className="ml-auto"
           value={afterDownloads}
           onChange={(event) =>
             setAfterDownloads(event.target.value as AfterDownloads)
@@ -91,7 +94,7 @@ function PreferencesForm({
               {label}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <p className="mb-3 text-sm opacity-70">
         It does not wait for seeding, and you have a minute to cancel it.
@@ -128,10 +131,8 @@ function PreferencesForm({
       <div className="sticky -bottom-5 -mx-6 -mb-5 bg-page px-6 pt-3 pb-5">
         {showsSchedule && <ModePicker mode={brush} onChange={setBrush} />}
         <div className="flex justify-end gap-2">
-          <button type="button" onClick={onCancel}>
-            Cancel
-          </button>
-          <button type="submit">Save</button>
+          <Button onClick={onCancel}>Cancel</Button>
+          <Button type="submit">Save</Button>
         </div>
       </div>
     </form>

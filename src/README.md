@@ -32,6 +32,7 @@ App.tsx                     state, errors, and what each action does
 | `api.ts`      | Every call to Rust, and the types of the data. No other file uses `invoke`. |
 | `format.ts`   | Turns bytes into text such as `1.5 GiB`.                                   |
 | `App.css`     | Loads Tailwind, and sets the theme colors and the look of every button.    |
+| `tokens.stories.tsx` | Shows the colors, corners and text sizes in Storybook.              |
 | `components/` | Generic components, which know nothing about torrents.                     |
 | `ui/`         | The parts of this app, such as the torrent list and the loading animation. |
 | `assets/`     | The logo, the loading animation and the images of the installer.           |
@@ -54,7 +55,7 @@ There is no router and no state library. `main.tsx` chooses the screen once, and
 
 First decide where it goes:
 
-- **`src/components/`** if it would make sense in an app that has nothing to do with torrents, like `Header`, `Row`, `SortableList`, `Dialog` and `Switch`. It must not import from `api.ts` or have "torrent" in its name, props or styles.
+- **`src/components/`** if it would make sense in an app that has nothing to do with torrents, like `Button`, `Header`, `Row`, `SortableList`, `Dialog` and `Switch`. It must not import from `api.ts` or have "torrent" in its name, props or styles.
 - **`src/ui/`** if it only makes sense in Dandelion, like `TorrentList`, `SettingsForm` and `Splash`. Build it from the generic components when they fit.
 
 Extract a component when a second place needs it, or when a file is doing two jobs. Until then, keep the markup where it is used.
@@ -65,6 +66,7 @@ Then write it like the others:
 - An `interface Props` above it. Name callbacks `onSomething`.
 - Pass content in as `children` or a `ReactNode` prop, as `Header` and `Row` do with `icon` and `actions`, instead of adding a flag for each variant.
 - Let `App` call Rust. Components receive data and callbacks as props.
+- If it is in `components/`, add a `Name.stories.tsx` next to it with a story for each state.
 
 For example, `src/components/Badge.tsx`:
 
@@ -93,8 +95,11 @@ export default Badge;
 Style with [Tailwind](https://tailwindcss.com/docs) classes in the component. There is no `tailwind.config.js`: Tailwind 4 is configured in `App.css`.
 
 - Use the theme colors, such as `text-accent`, `border-danger` and `bg-page`. They change by themselves in dark mode, so they need no `dark:` variant.
-- To add a color, declare it in the `@theme` block of `App.css`, and give it a dark value in the `prefers-color-scheme: dark` block if it needs one.
-- A plain `<button>` already has the app's look. Add classes only for what differs, such as `p-2` for a button with only an icon.
+- To add a color, declare it in the `@theme` block of `App.css`, and give it a dark value in the `@variant dark` block if it needs one. Storybook shows it by itself.
+- Use `Button`, `IconButton`, `TextField` and `Select` instead of the plain elements. Their `className` is for what depends on the place, such as the width or the margins.
+- Write a plain `<button>` only for something that does not look like one, such as an hour of the schedule. It starts with the look of every button, from `App.css`, so remove what it does not need.
+- Corners are `rounded-sm` for small parts, `rounded-lg` for controls and boxes, and `rounded-xl` for dialogs.
+- Borders are `border-line`.
 - Write class names in full. Tailwind finds them by reading the source, so `` `text-${state}` `` produces no CSS. Use a map from value to class, like `STATE_COLORS` in `ui/TorrentList.tsx`.
 - Check light and dark mode.
 
@@ -102,7 +107,17 @@ Style with [Tailwind](https://tailwindcss.com/docs) classes in the component. Th
 
 - Icons come from [Phosphor](https://phosphoricons.com), imported from `@phosphor-icons/react` with the `Icon` suffix: `TrashIcon`.
 - Use a real `<button>` for anything that can be clicked, and never put one button inside another. `Row` shows how to lay buttons over a clickable area.
-- A button with only an icon needs a `title` and an `aria-label`.
+- Use `IconButton` for a button with only an icon. Its `label` is the tooltip and the name for screen readers.
+
+### Storybook
+
+```sh
+npm run storybook
+```
+
+It opens the tokens and every generic component at <http://localhost:6006>, without Rust. The button in the toolbar changes between light and dark mode. The parts in `ui/` have no stories: the tests cover them.
+
+The configuration is in [`.storybook/`](../.storybook/). Its `preview.css` loads `App.css` and makes the `dark` variant follow the toolbar instead of the system, so write dark styles with that variant and not with `prefers-color-scheme`.
 
 ## Calling something new in Rust
 
@@ -116,6 +131,7 @@ From the root of the project:
 
 ```sh
 npm run tauri dev   # the app, reloading as you edit
+npm run storybook   # the generic components
 npm run build       # type check and production build
 npm test            # unit tests
 npm run test:e2e    # Playwright tests
