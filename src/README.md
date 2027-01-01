@@ -48,6 +48,8 @@ The header stays in place and the list scrolls below it, so the window itself ne
 
 `SortableList` follows the pointer itself instead of using HTML drag and drop, which Tauri can take over to receive files. It only tells where a row was dropped: `App` shows the new order at once, and Rust saves it.
 
+The loading animation ends in two steps: the dandelion fades out once it has lost its seeds, and then its background does, with the app already behind it. A dialog would be drawn over that background, so the one that asks for the folder waits until it is gone.
+
 `Installer` places the loading animation at the frame that matches how far the icon was dragged, so the seeds go back when the icon does. When the icon is dropped on the folder, the flowers of the background burst (`ui/Flowers.tsx`) while Rust copies the app, and then the installed app opens. Their stems are part of `installer-background.svg`, so change both together.
 
 There is no router and no state library. `main.tsx` chooses the screen once, and `useState` is enough for each one.

@@ -2,7 +2,13 @@ import { useEffect, useRef } from "react";
 import lottie from "lottie-web/build/player/lottie_light";
 import animationData from "../assets/dandelion-loading.json";
 
-function Splash() {
+interface Props {
+  /** Whether the dandelion fades out, which leaves only the background. */
+  fading: boolean;
+  onFaded: () => void;
+}
+
+function Splash({ fading, onFaded }: Props) {
   const container = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -18,10 +24,15 @@ function Splash() {
   return (
     <div
       className="fixed inset-0 bg-linear-to-b/srgb from-dusk to-dawn"
-      ref={container}
       role="status"
       aria-label="Loading"
-    />
+    >
+      <div
+        className={fading ? "size-full animate-fade-out" : "size-full"}
+        ref={container}
+        onAnimationEnd={onFaded}
+      />
+    </div>
   );
 }
 
