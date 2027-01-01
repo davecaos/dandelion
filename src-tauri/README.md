@@ -83,7 +83,7 @@ To try quitting, sleeping or shutting down, remember that `power::run` really do
    }
    ```
 
-3. **Register it** in `generate_handler!` in `lib.rs`. Without this it compiles, but the UI gets an error when it calls it.
+3. **Register it** in `handler` in `commands.rs`. Without this it compiles, but the UI gets an error when it calls it.
 4. **Add a typed function** in [`src/api.ts`](../src/api.ts). `info_hash` in Rust is `infoHash` in TypeScript.
 
 The app's own commands need no entry in `capabilities/`. A plugin function called from TypeScript does.
@@ -135,6 +135,8 @@ cargo clippy --all-targets
 ```
 
 Tests live at the end of each file. They use an in-memory database and, where a session is needed, one with no network (`offline_state` in `torrents.rs`, or `Show` for one that already has a torrent). Those for links talk only to servers they start on this computer. Keep it that way: `AppState::new` joins the DHT and asks the router to open a port.
+
+The tests in `commands.rs` call the commands the way the UI does, with the same names and JSON as `src/api.ts`, in an app without a window ([`tauri::test`](https://docs.rs/tauri/latest/tauri/test/index.html)). They must not call `install` or `open_installed`, which replace and open the real app in Applications, or show a torrent in the file manager.
 
 ## Dependencies
 

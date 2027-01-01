@@ -2,14 +2,38 @@ use std::time::Instant;
 
 use anyhow::Context;
 use tauri::async_runtime::spawn_blocking;
-use tauri::ipc::Response;
-use tauri::{AppHandle, State};
+use tauri::ipc::{Invoke, Response};
+use tauri::{AppHandle, Runtime, State};
 
 use crate::automation::{AppSettings, AutomationStatus, Slot};
 use crate::install::{self, Installer};
 use crate::power;
 use crate::settings::TorrentSettings;
 use crate::torrents::{to_message, AppState, TorrentOptions, TorrentView};
+
+/// Every command the UI can call.
+pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        installer,
+        applications_icon,
+        install,
+        open_installed,
+        add_torrent,
+        add_link,
+        list_torrents,
+        pause_torrent,
+        resume_torrent,
+        move_torrent,
+        remove_torrent,
+        reveal_torrent,
+        torrent_options,
+        update_torrent_settings,
+        app_settings,
+        update_app_settings,
+        automation_status,
+        cancel_after_downloads
+    ]
+}
 
 #[tauri::command]
 pub async fn installer() -> Option<Installer> {
@@ -32,7 +56,7 @@ pub async fn install() -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn open_installed(app: AppHandle) -> Result<(), String> {
+pub async fn open_installed<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     spawn_blocking(move || install::open_installed(&app))
         .await
         .map_err(|error| error.to_string())?
@@ -150,4 +174,253 @@ pub async fn automation_status(state: State<'_, AppState>) -> Result<AutomationS
 pub async fn cancel_after_downloads(state: State<'_, AppState>) -> Result<(), String> {
     state.cancel_countdown();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use serde_json::{json, Value};
+    use tauri::async_runtime::block_on;
+    use tauri::ipc::{CallbackFn, InvokeBody};
+    use tauri::test::{
+        get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY,
+    };
+    use tauri::webview::InvokeRequest;
+    use tauri::{WebviewWindow, WebviewWindowBuilder};
+
+    use super::*;
+    use crate::torrents::tests::{offline_state, Show};
+
+    struct Ui(WebviewWindow<MockRuntime>);
+
+    impl Ui {
+        fn new(state: AppState) -> Self {
+            let app = mock_builder()
+                .manage(state)
+                .invoke_handler(handler())
+                .build(mock_context(noop_assets()))
+                .unwrap();
+            let window = WebviewWindowBuilder::new(&app, "main", Default::default());
+            Self(window.build().unwrap())
+        }
+
+        /// Takes over the torrents of `show`, which is left with an empty list.
+        fn of(show: &mut Show) -> Self {
+            let empty = block_on(offline_state(&show.dir));
+            Self::new(std::mem::replace(&mut show.state, empty))
+        }
+
+        fn call(&self, command: &str, args: Value) -> Result<Value, Value> {
+            let url = if cfg!(windows) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            };
+            let request = InvokeRequest {
+                cmd: command.to_owned(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: url.parse().unwrap(),
+                body: InvokeBody::Json(args),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_owned(),
+            };
+            get_ipc_response(&self.0, request).map(|body| body.deserialize().unwrap())
+        }
+
+        fn list(&self) -> Vec<Value> {
+            let torrents = self.call("list_torrents", json!({})).unwrap();
+            torrents.as_array().unwrap().clone()
+        }
+
+        fn list_once_checked(&self) -> Vec<Value> {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let torrents = self.list();
+                if torrents
+                    .iter()
+                    .all(|torrent| torrent["state"] != "checking")
+                {
+                    return torrents;
+                }
+                assert!(Instant::now() < deadline, "still checking: {torrents:?}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    #[test]
+    fn adds_a_torrent_and_lists_it() {
+        let show = block_on(Show::new("command-add"));
+        let ui = Ui::new(block_on(offline_state(&show.dir)));
+        assert!(ui.list().is_empty());
+
+        let added = ui.call("add_torrent", json!({ "path": show.torrent_path }));
+
+        assert_eq!(added, Ok(Value::Null));
+        assert_eq!(
+            ui.list_once_checked(),
+            [json!({
+                "infoHash": show.info_hash,
+                "name": "show",
+                "kind": "folder",
+                "state": "seeding",
+                "totalBytes": 49152,
+                "progressBytes": 49152,
+                "downloadSpeed": 0,
+                "uploadSpeed": 0,
+                "peers": 0,
+                "eta": null,
+                "error": null,
+            })]
+        );
+    }
+
+    #[test]
+    fn pauses_and_resumes_a_torrent() {
+        let mut show = block_on(Show::new("command-pause"));
+        let ui = Ui::of(&mut show);
+        let args = json!({ "infoHash": show.info_hash });
+
+        ui.call("pause_torrent", args.clone()).unwrap();
+        assert_eq!(ui.list()[0]["state"], "paused");
+
+        ui.call("resume_torrent", args).unwrap();
+        assert_eq!(ui.list()[0]["state"], "seeding");
+    }
+
+    #[test]
+    fn moves_a_torrent() {
+        let mut show = block_on(Show::new("command-move"));
+        let movie = block_on(show.add_unfinished("movie.mkv", 3));
+        let ui = Ui::of(&mut show);
+        let order = || -> Vec<Value> {
+            let torrents = ui.list();
+            torrents.iter().map(|t| t["infoHash"].clone()).collect()
+        };
+        assert_eq!(order(), [json!(show.info_hash), json!(movie)]);
+
+        ui.call("move_torrent", json!({ "infoHash": movie, "index": 0 }))
+            .unwrap();
+
+        assert_eq!(order(), [json!(movie), json!(show.info_hash)]);
+    }
+
+    #[test]
+    fn removes_a_torrent_and_deletes_its_files_only_when_asked() {
+        for delete_files in [false, true] {
+            let mut show = block_on(Show::new(&format!("command-remove-{delete_files}")));
+            let ui = Ui::of(&mut show);
+
+            ui.call(
+                "remove_torrent",
+                json!({ "infoHash": show.info_hash, "deleteFiles": delete_files }),
+            )
+            .unwrap();
+
+            assert!(ui.list().is_empty());
+            assert_eq!(show.dir.join("show/1.mkv").exists(), !delete_files);
+        }
+    }
+
+    #[test]
+    fn saves_the_settings_of_a_torrent() {
+        let mut show = block_on(Show::new("command-settings"));
+        let ui = Ui::of(&mut show);
+        let args = json!({ "infoHash": show.info_hash });
+
+        let mut options = ui.call("torrent_options", args.clone()).unwrap();
+        assert_eq!(
+            options["settings"],
+            json!({ "downloadLimit": null, "uploadLimit": null, "onlyFiles": null })
+        );
+        let files = options["files"].as_array_mut().unwrap();
+        let ids: Vec<_> = files.iter().map(|file| file["id"].clone()).collect();
+        assert_eq!(ids, [0, 1]);
+        files.sort_by_key(|file| file["bytes"].as_u64());
+        assert_eq!(files[0]["path"], "1.mkv");
+        assert_eq!(files[1]["bytes"], 32768);
+
+        let settings = json!({ "downloadLimit": 65536, "uploadLimit": 32768, "onlyFiles": [1] });
+        ui.call(
+            "update_torrent_settings",
+            json!({ "infoHash": show.info_hash, "settings": settings }),
+        )
+        .unwrap();
+
+        let options = ui.call("torrent_options", args).unwrap();
+        assert_eq!(options["settings"], settings);
+    }
+
+    #[test]
+    fn saves_the_preferences() {
+        let ui = Ui::new(block_on(offline_state(&std::env::temp_dir())));
+        let mut settings = json!({
+            "afterDownloads": "nothing",
+            "scheduleEnabled": false,
+            "schedule": vec![["active"; 24]; 7],
+            "maxDownloads": 3,
+        });
+        assert_eq!(ui.call("app_settings", json!({})), Ok(settings.clone()));
+
+        settings["afterDownloads"] = json!("quit");
+        settings["scheduleEnabled"] = json!(true);
+        settings["schedule"][6][23] = json!("off");
+        settings["maxDownloads"] = Value::Null;
+        ui.call("update_app_settings", json!({ "settings": settings }))
+            .unwrap();
+
+        assert_eq!(ui.call("app_settings", json!({})), Ok(settings));
+    }
+
+    #[test]
+    fn reports_that_there_is_no_countdown() {
+        let ui = Ui::new(block_on(offline_state(&std::env::temp_dir())));
+
+        let cancelled = ui.call("cancel_after_downloads", json!({}));
+
+        assert_eq!(cancelled, Ok(Value::Null));
+        assert_eq!(
+            ui.call("automation_status", json!({})),
+            Ok(json!({ "afterDownloads": "nothing", "secondsLeft": null, "failure": null }))
+        );
+    }
+
+    #[test]
+    fn reports_errors_as_text() {
+        let ui = Ui::new(block_on(offline_state(&std::env::temp_dir())));
+        let unknown = "a".repeat(40);
+        let cases = [
+            (
+                "add_torrent",
+                json!({ "path": "missing.torrent" }),
+                "missing.torrent",
+            ),
+            (
+                "add_link",
+                json!({ "link": "ftp://example.com/a.torrent" }),
+                "unsupported URL",
+            ),
+            (
+                "reveal_torrent",
+                json!({ "infoHash": unknown }),
+                "is not loaded",
+            ),
+            ("pause_torrent", json!({}), "infoHash"),
+        ];
+
+        for (command, args, expected) in cases {
+            let error = ui.call(command, args).unwrap_err();
+            let text = error.as_str().unwrap();
+            assert!(text.contains(expected), "{command}: {text}");
+        }
+    }
+
+    #[test]
+    fn has_no_installer_outside_a_disk_image() {
+        let ui = Ui::new(block_on(offline_state(&std::env::temp_dir())));
+
+        assert_eq!(ui.call("installer", json!({})), Ok(Value::Null));
+    }
 }

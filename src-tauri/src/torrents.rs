@@ -610,7 +610,7 @@ pub fn to_message(error: anyhow::Error) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::num::NonZeroU32;
 
@@ -768,7 +768,7 @@ mod tests {
         );
     }
 
-    async fn offline_state(download_dir: &Path) -> AppState {
+    pub(crate) async fn offline_state(download_dir: &Path) -> AppState {
         let session = Session::new_with_opts(
             download_dir.to_owned(),
             SessionOptions {
@@ -793,15 +793,15 @@ mod tests {
     const PIECE: u32 = 16 * 1024;
 
     /// A torrent in the list, with its two files already downloaded.
-    struct Show {
-        dir: PathBuf,
-        torrent_path: PathBuf,
-        info_hash: String,
-        state: AppState,
+    pub(crate) struct Show {
+        pub(crate) dir: PathBuf,
+        pub(crate) torrent_path: PathBuf,
+        pub(crate) info_hash: String,
+        pub(crate) state: AppState,
     }
 
     impl Show {
-        async fn new(test: &str) -> Self {
+        pub(crate) async fn new(test: &str) -> Self {
             let dir = std::env::temp_dir().join(format!("dandelion-{test}-{}", std::process::id()));
             let show = dir.join("show");
             std::fs::create_dir_all(&show).unwrap();
@@ -821,7 +821,7 @@ mod tests {
         }
 
         /// Adds a torrent of one file whose content is not there yet.
-        async fn add_unfinished(&self, name: &str, byte: u8) -> String {
+        pub(crate) async fn add_unfinished(&self, name: &str, byte: u8) -> String {
             let file = self.dir.join(name);
             std::fs::write(&file, vec![byte; PIECE as usize]).unwrap();
             let (torrent_path, info_hash) = write_torrent(&file).await;

@@ -72,7 +72,7 @@ npm run tauri dev
 npm test                        # UI unit tests, with Vitest
 npx playwright install webkit   # once, before the first npm run test:e2e
 npm run test:e2e                # the whole UI in WebKit, with Playwright
-cd src-tauri && cargo test      # Rust tests
+cd src-tauri && cargo test      # Rust tests, and the commands the UI calls
 ```
 
 The UI tests need Node.js 22.22.2 or newer 22.x, or 24.15 or newer. The Playwright tests replace the Rust side with a fake one, so they download nothing.

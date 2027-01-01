@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context};
 use serde::Serialize;
-use tauri::AppHandle;
+use tauri::{AppHandle, Runtime};
 
 use crate::power::execute;
 
@@ -53,7 +53,7 @@ pub fn install() -> anyhow::Result<()> {
 }
 
 /// Opens the copy in Applications, and quits this one and the older one.
-pub fn open_installed(app: &AppHandle) -> anyhow::Result<()> {
+pub fn open_installed<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<()> {
     // Two copies running at once would download the same torrents into the same files.
     quit(Path::new(INSTALLED))?;
     execute(Command::new("/usr/bin/open").args(["-n", INSTALLED]))?;

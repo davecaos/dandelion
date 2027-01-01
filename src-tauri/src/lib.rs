@@ -49,26 +49,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            commands::installer,
-            commands::applications_icon,
-            commands::install,
-            commands::open_installed,
-            commands::add_torrent,
-            commands::add_link,
-            commands::list_torrents,
-            commands::pause_torrent,
-            commands::resume_torrent,
-            commands::move_torrent,
-            commands::remove_torrent,
-            commands::reveal_torrent,
-            commands::torrent_options,
-            commands::update_torrent_settings,
-            commands::app_settings,
-            commands::update_app_settings,
-            commands::automation_status,
-            commands::cancel_after_downloads
-        ])
+        .invoke_handler(commands::handler())
         .run(context)
         .expect("error while running tauri application");
 }
