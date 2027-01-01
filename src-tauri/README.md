@@ -6,34 +6,68 @@ This folder is the Rust half of the app. It downloads the torrents with [librqbi
 
 ```
 React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqbit Session   downloads
-                                       (torrents.rs)
-                                                └──▶ Db (db.rs)         what to remember
+                                       (torrents/)
+                                                ├──▶ adapters/          the database, the files and the system
+                                                └──▶ domain/            the rules
 ```
 
-| File                | What it is for                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------ |
-| `src/main.rs`       | Calls `run()` in `lib.rs`.                                                           |
-| `src/lib.rs`        | Starts Tauri, creates `AppState` and registers the commands.                         |
-| `src/commands.rs`   | The commands the UI calls. Each one is thin and leaves the work to another module.   |
-| `src/torrents.rs`   | `AppState` and everything done with a torrent.                                       |
-| `src/db.rs`         | The SQLite store, with [Diesel](https://diesel.rs). The only file with queries.      |
-| `src/schema.rs`     | The tables and columns, as Diesel sees them.                                         |
-| `migrations/`       | The SQL that creates and changes the tables.                                         |
-| `src/settings.rs`   | The settings of a torrent and the rules they must follow.                            |
-| `src/automation.rs` | The preferences of the app, the weekly schedule, and when the downloads count as finished. |
-| `src/queue.rs`      | Decides which torrents download now and which ones wait.                             |
-| `src/storage.rs`    | Tells librqbit where each file of a torrent is, and hides those that are not chosen. |
-| `src/resume.rs`     | Tells whether the files of a torrent changed since its progress was saved.           |
-| `src/relocation.rs` | Moves files to another folder, or copies them if it is in another disk.              |
-| `src/discard.rs`    | Finds the downloaded files of a torrent and moves them to the Trash.                 |
-| `src/power.rs`, `src/power/` | Quits the app, puts the computer to sleep or shuts it down, and keeps it awake while something downloads or is copied to another disk. There is one file for each system, and only the one for the current system is compiled. |
-| `src/login.rs`      | Makes the system open the app when the user logs in.                                 |
-| `src/install.rs`    | Copies the app to Applications when it runs from the macOS disk image.               |
-| `src/file_kind.rs`  | Tells the type of a file from its extension.                                         |
-| `tauri.conf.json`   | App name, window size, icons and build commands.                                     |
-| `Info.plist`, `Entitlements.plist` | What macOS needs to let the app ask for permission to shut down.      |
-| `windows-app-manifest.xml` | Tells Windows which version of its controls to use. `build.rs` adds it to the app and to the tests. |
-| `capabilities/`     | What the UI may do with Tauri and its plugins, such as opening the file dialog.      |
+| File                         | What it is for                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------ |
+| `src/main.rs`                | Calls `run()` in `lib.rs`.                                                           |
+| `src/lib.rs`                 | Starts Tauri, creates `AppState` and registers the commands.                         |
+| `src/commands.rs`            | The commands the UI calls. Each one is thin and leaves the work to another module.   |
+| `src/torrents/`              | `AppState` and everything done with a torrent. [Each thing has a file](#the-torrents-folder). |
+| `src/domain/settings.rs`     | The settings of a torrent and the rules they must follow.                            |
+| `src/domain/automation.rs`   | The preferences of the app, the weekly schedule, and when the downloads count as finished. |
+| `src/domain/queue.rs`        | Decides which torrents download now and which ones wait.                             |
+| `src/domain/file_kind.rs`    | Tells the type of a file from its extension.                                         |
+| `src/adapters/db.rs`         | The SQLite store, with [Diesel](https://diesel.rs). The only file with queries.      |
+| `src/adapters/schema.rs`     | The tables and columns, as Diesel sees them.                                         |
+| `migrations/`                | The SQL that creates and changes the tables.                                         |
+| `src/adapters/storage.rs`    | Tells librqbit where each file of a torrent is, and hides those that are not chosen. |
+| `src/adapters/resume.rs`     | Tells whether the files of a torrent changed since its progress was saved.           |
+| `src/adapters/relocation.rs` | Moves files to another folder, or copies them if it is in another disk.              |
+| `src/adapters/discard.rs`    | Finds the downloaded files of a torrent and moves them to the Trash.                 |
+| `src/adapters/power.rs`, `src/adapters/power/` | Quits the app, puts the computer to sleep or shuts it down, and keeps it awake while something downloads or is copied to another disk. There is one file for each system, and only the one for the current system is compiled. |
+| `src/adapters/login.rs`      | Makes the system open the app when the user logs in.                                 |
+| `src/adapters/install.rs`    | Copies the app to Applications when it runs from the macOS disk image.               |
+| `tauri.conf.json`            | App name, window size, icons and build commands.                                     |
+| `Info.plist`, `Entitlements.plist` | What macOS needs to let the app ask for permission to shut down.                     |
+| `windows-app-manifest.xml`   | Tells Windows which version of its controls to use. `build.rs` adds it to the app and to the tests. |
+| `capabilities/`              | What the UI may do with Tauri and its plugins, such as opening the file dialog.      |
+
+### The layers
+
+| Folder or file                  | What is in it                                                                | Which of the others it uses |
+| ------------------------------- | ---------------------------------------------------------------------------- | --------------------------- |
+| `src/lib.rs`, `src/commands.rs` | What Tauri starts and what the UI calls.                                     | All of them.                |
+| `src/torrents/`                 | What the app does with its torrents: `AppState`, with a file for each thing. | `adapters` and `domain`.    |
+| `src/adapters/`                 | What the app uses from outside: the database, the files and the system.      | `domain`.                   |
+| `src/domain/`                   | The rules.                                                                   | None.                       |
+
+Nothing uses what is above it in this table, and `domain` uses no files, network, database, librqbit or Tauri. A test in `lib.rs` looks in the text of each file for the names of the folders above it, and in `domain` also for librqbit, Tauri and Diesel. It does not see anything else, such as a file of `domain` that reads from the disk, so look at that when you review a change.
+
+`AppState` uses librqbit and `Db` as they are. There is something to put in their place only where a test needs it: the `LoginItem` trait, and the functions that `AppState` keeps to delete, rename and copy files.
+
+### The torrents folder
+
+| File              | What it does                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------ |
+| `mod.rs`          | `AppState`, the types that several files use, and starting and closing the session.        |
+| `adding.rs`       | Adds a `.torrent` file or a link.                                                          |
+| `searching.rs`    | Looks for the files of a magnet link.                                                      |
+| `loading.rs`      | Puts a torrent in the session, takes it out and saves its progress.                        |
+| `asking.rs`       | Asks what to do with the files that are already there.                                     |
+| `arranging.rs`    | Pauses and resumes, orders the list, and applies the schedule and the queue once a second. |
+| `listing.rs`      | Joins the session and the database into what the UI shows.                                 |
+| `options.rs`      | The settings of a torrent and which of its files are chosen.                               |
+| `moving.rs`       | Moves the files of a torrent to another folder.                                            |
+| `removing.rs`     | Removes a torrent, and its files if the user asks for it.                                  |
+| `preferences.rs`  | The preferences of the app.                                                                |
+| `files.rs`        | Where the files of a torrent are.                                                          |
+| `test_support.rs` | A session with no network and the torrents that the tests of several files use.            |
+
+Every file adds its methods to `AppState`. One that only its file uses is private, one that other files of the folder use is `pub(super)`, and one that `commands.rs` or `lib.rs` use is `pub`.
 
 ### Two sources of truth
 
@@ -112,7 +146,7 @@ On Linux, auto-launch only looks at whether the file is there. It does not read 
 
 ## Adding a command
 
-1. **Put the logic in a method of `AppState`**, in `torrents.rs`, that returns `anyhow::Result`. Use `loaded_handle` to get a torrent:
+1. **Put the logic in a method of `AppState`**, in the file of `torrents/` that it belongs to, that returns `anyhow::Result`. Use `loaded_handle` to get a torrent:
 
    ```rust
    pub fn file_count(&self, info_hash: &str) -> anyhow::Result<usize> {
@@ -162,7 +196,7 @@ To add a column, for example:
    ALTER TABLE torrents ADD COLUMN comment TEXT;
    ```
 
-2. Add the column to `src/schema.rs`: `comment -> Nullable<Text>`.
+2. Add the column to `src/adapters/schema.rs`: `comment -> Nullable<Text>`.
 3. Use it in `db.rs`. A query with a wrong column or type does not compile.
 
 Never edit or delete a migration that has been released, because databases that already applied it will not run it again. Each one runs in a transaction, so one that fails leaves the database as it was, and the app does not start.
@@ -191,7 +225,7 @@ cargo fmt --check
 cargo clippy --all-targets
 ```
 
-Tests live at the end of each file. They use an in-memory database and, where a session is needed, one with no network (`offline_state` in `torrents.rs`, or `Show` for one that already has a torrent). Those for links talk only to servers they start on this computer. Keep it that way: `AppState::new` joins the DHT and asks the router to open a port.
+Tests live at the end of each file. They use an in-memory database and, where a session is needed, one with no network (`offline_state` in `torrents/test_support.rs`, or `Show` for one that already has a torrent). Those for links talk only to servers they start on this computer. Keep it that way: `AppState::new` joins the DHT and asks the router to open a port.
 
 The tests in `commands.rs` call the commands the way the UI does, in an app without a window ([`tauri::test`](https://docs.rs/tauri/latest/tauri/test/index.html)). [`src/api.calls.json`](../src/api.calls.json) has what `src/api.ts` sends with each command: `src/api.test.ts` checks that it sends exactly that, and the Rust tests that the commands accept it. They must not call `open_installed`, which quits the app in Applications and opens it again, or show a torrent in the file manager. `offline_state` deletes files instead of moving them to the Trash, so that the tests leave nothing in it. `install` is safe: it refuses to run outside a disk image.
 

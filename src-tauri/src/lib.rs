@@ -1,17 +1,6 @@
-mod automation;
+mod adapters;
 mod commands;
-mod db;
-mod discard;
-mod file_kind;
-mod install;
-mod login;
-mod power;
-mod queue;
-mod relocation;
-mod resume;
-mod schema;
-mod settings;
-mod storage;
+mod domain;
 mod torrents;
 
 use std::time::{Duration, Instant};
@@ -21,9 +10,10 @@ use tauri::{AppHandle, Manager, RunEvent, Url};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tokio::time::timeout;
 
-use automation::{Slot, Step};
-use login::LoginItem;
-use power::Awake;
+use adapters::install;
+use adapters::login::{self, LoginItem};
+use adapters::power::{self, Awake};
+use domain::automation::{Slot, Step};
 use torrents::AppState;
 
 /// Shorter than the time that the installer of an update waits for the old app.
@@ -150,4 +140,55 @@ fn tick(app: &AppHandle, awake: &mut Awake) -> anyhow::Result<()> {
         Step::Act => power::run(state.app_settings()?.after_downloads, app)?,
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn sources(folder: &Path) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files.extend(sources(&path));
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                files.push(path);
+            }
+        }
+        files
+    }
+
+    #[test]
+    fn no_folder_uses_the_ones_above_it() {
+        let rules: [(&str, &[&str]); 3] = [
+            ("torrents", &["crate::commands"]),
+            ("adapters", &["crate::commands", "crate::torrents"]),
+            (
+                "domain",
+                &[
+                    "crate::commands",
+                    "crate::torrents",
+                    "crate::adapters",
+                    "librqbit::",
+                    "tauri::",
+                    "diesel::",
+                ],
+            ),
+        ];
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for (folder, forbidden) in rules {
+            for file in sources(&src.join(folder)) {
+                let text = fs::read_to_string(&file).unwrap();
+                for (index, line) in text.lines().enumerate() {
+                    for name in forbidden.iter().filter(|name| line.contains(**name)) {
+                        found.push(format!("{}:{} uses {name}", file.display(), index + 1));
+                    }
+                }
+            }
+        }
+        assert_eq!(found, Vec::<String>::new());
+    }
 }

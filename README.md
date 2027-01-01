@@ -117,19 +117,10 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 
 - `src-tauri/`: the Rust backend. [Its README](src-tauri/README.md) explains how it is built and how to add commands.
 - `src-tauri/src/commands.rs`: the Tauri commands the UI calls.
-- `src-tauri/src/db.rs`: the SQLite store.
+- `src-tauri/src/torrents/`: the librqbit session and everything done with a torrent, with a file for each thing: adding, loading, listing, moving, removing and so on.
+- `src-tauri/src/domain/`: the rules, which need no files, network or database: the settings of a torrent and their limits, the weekly schedule, when the downloads count as finished, which torrents download now and which ones wait, and the type of a file.
+- `src-tauri/src/adapters/`: what the app uses from outside: the SQLite store, the files of the torrents (where each one is, whether they changed, moving them and sending them to the Trash) and the system (quitting, sleeping and shutting down, opening at login, and installing from the macOS disk image).
 - `src-tauri/migrations/`: the changes to the database, applied when the app starts.
-- `src-tauri/src/file_kind.rs`: the type of a file, from its extension.
-- `src-tauri/src/settings.rs`: the settings of a torrent and their limits.
-- `src-tauri/src/automation.rs`: the weekly schedule, and when the downloads count as finished.
-- `src-tauri/src/queue.rs`: which torrents download now and which ones wait.
-- `src-tauri/src/power.rs`: quitting, sleeping and shutting down.
-- `src-tauri/src/login.rs`: opening the app when the user logs in.
-- `src-tauri/src/install.rs`: copying the app to Applications from the macOS disk image.
-- `src-tauri/src/storage.rs`: where each file of a torrent is, and hiding those that are not chosen.
-- `src-tauri/src/resume.rs`: telling whether the files changed since their progress was saved.
-- `src-tauri/src/relocation.rs`: moving files to another folder or disk.
-- `src-tauri/src/torrents.rs`: the librqbit session and everything done with a torrent.
 - `src/`: the React UI. It asks for the list once a second. [Its README](src/README.md) explains how it is built and how to add components.
 - `src/components/`: the generic components, which know nothing about torrents.
 - `src/ui/`: the parts of this app, built from those components.

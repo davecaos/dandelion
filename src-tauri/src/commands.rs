@@ -6,11 +6,11 @@ use tauri::async_runtime::spawn_blocking;
 use tauri::ipc::{Invoke, Response};
 use tauri::{AppHandle, Runtime, State};
 
-use crate::automation::{AppSettings, AutomationStatus, Slot};
-use crate::install::{self, Installer};
-use crate::login::{self, LoginItem};
-use crate::power;
-use crate::settings::TorrentSettings;
+use crate::adapters::install::{self, Installer};
+use crate::adapters::login::{self, LoginItem};
+use crate::adapters::power;
+use crate::domain::automation::{AppSettings, AutomationStatus, Slot};
+use crate::domain::settings::TorrentSettings;
 use crate::torrents::{to_message, AppState, TorrentOptions, TorrentView};
 
 /// Every command the UI can call.
@@ -256,8 +256,8 @@ mod tests {
     use tauri::{WebviewWindow, WebviewWindowBuilder};
 
     use super::*;
-    use crate::login::tests::{Answer, FakeItem};
-    use crate::torrents::tests::{offline_state, Show};
+    use crate::adapters::login::tests::{Answer, FakeItem};
+    use crate::torrents::test_support::{offline_state, Show};
 
     /// What `src/api.ts` sends with each command. `src/api.test.ts` checks that it does.
     fn calls_of_the_ui() -> Map<String, Value> {

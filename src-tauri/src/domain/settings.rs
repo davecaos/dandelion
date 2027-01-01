@@ -1,7 +1,6 @@
 use std::num::NonZeroU32;
 
 use anyhow::ensure;
-use librqbit::limits::LimitsConfig;
 use serde::{Deserialize, Serialize};
 
 // Peers exchange 16 KiB blocks, and librqbit fails every block that is larger than the limit.
@@ -20,13 +19,6 @@ pub struct TorrentSettings {
 }
 
 impl TorrentSettings {
-    pub fn limits(&self) -> LimitsConfig {
-        LimitsConfig {
-            download_bps: self.download_limit,
-            upload_bps: self.upload_limit,
-        }
-    }
-
     pub fn validate(&self, file_count: usize) -> anyhow::Result<()> {
         for limit in [self.download_limit, self.upload_limit]
             .into_iter()

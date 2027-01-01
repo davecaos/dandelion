@@ -9,7 +9,7 @@ use anyhow::{ensure, Context};
 use keepawake::KeepAwake;
 use tauri::AppHandle;
 
-use crate::automation::AfterDownloads;
+use crate::domain::automation::AfterDownloads;
 
 /// Fails if the action could not be done later. This can ask the user for permission.
 pub fn check(action: AfterDownloads) -> anyhow::Result<()> {

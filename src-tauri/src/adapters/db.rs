@@ -9,10 +9,10 @@ use diesel::prelude::*;
 use diesel::sqlite::Sqlite;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
-use crate::automation::AppSettings;
-use crate::resume::Resume;
-use crate::schema::{app_settings, torrent_settings, torrents};
-use crate::settings::TorrentSettings;
+use crate::adapters::resume::Resume;
+use crate::adapters::schema::{app_settings, torrent_settings, torrents};
+use crate::domain::automation::AppSettings;
+use crate::domain::settings::TorrentSettings;
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
 const APP_SETTINGS_ID: i32 = 1;
@@ -299,8 +299,8 @@ mod tests {
     use diesel_migrations::FileBasedMigrations;
 
     use super::*;
-    use crate::automation::{AfterDownloads, SlotMode};
-    use crate::resume::stamps;
+    use crate::adapters::resume::stamps;
+    use crate::domain::automation::{AfterDownloads, SlotMode};
 
     fn memory_db() -> Db {
         Db::open(Path::new(":memory:")).unwrap()

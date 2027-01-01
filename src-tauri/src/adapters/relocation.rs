@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use anyhow::{ensure, Context};
 
-use crate::discard::FINDER_FILE;
-use crate::resume;
-use crate::storage::is_there;
+use crate::adapters::discard::FINDER_FILE;
+use crate::adapters::resume;
+use crate::adapters::storage::is_there;
 
 /// Small enough to stop soon when the app is closed.
 const COPIED_AT_ONCE: u64 = 4 * 1024 * 1024;

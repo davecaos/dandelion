@@ -8,7 +8,7 @@ use anyhow::{bail, ensure, Context};
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};
 
-use crate::power::execute;
+use crate::adapters::power::execute;
 
 const INSTALLED: &str = "/Applications/Dandelion.app";
 const APPLICATIONS_ICON: &str =
