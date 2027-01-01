@@ -143,7 +143,7 @@ function App() {
         icon={<img src={dandelionIcon} alt="" width={40} height={40} />}
         title="Dandelion"
         actions={
-          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2 gap-y-1 pl-4">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 pl-4">
             {automation !== null && automation.afterDownloads !== "nothing" && (
               <p className="mr-2 text-right text-sm opacity-70">
                 When downloads finish:{" "}
@@ -152,7 +152,7 @@ function App() {
                 </span>
               </p>
             )}
-            <div className="flex max-w-lg min-w-0 flex-1 basis-72 items-center gap-2">
+            <div className="flex max-w-lg min-w-0 flex-1 basis-72 items-center gap-4">
               <AddForm
                 onChooseFiles={() => run(chooseTorrents)}
                 onAddLink={(link) => run(() => addLink(link))}

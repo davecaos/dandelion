@@ -29,12 +29,12 @@ function AddForm({ onChooseFiles, onAddLink }: Props) {
 
   return (
     <form
-      className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg border ${hasLink ? "border-accent" : "border-transparent"}`}
+      className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg outline-offset-4 outline-accent ${hasLink ? "outline-2" : ""}`}
       onSubmit={addLink}
       aria-busy={adding}
     >
       <input
-        className={`min-w-0 flex-1 rounded-lg border px-3 py-1.5 outline-none ${hasLink ? "border-transparent" : "border-neutral-500/40 bg-control focus:border-accent"}`}
+        className={`min-w-0 flex-1 rounded-lg border border-neutral-500/40 bg-control px-3 py-1.5 outline-none ${hasLink ? "" : "focus:border-accent"}`}
         type="text"
         value={text}
         onChange={(event) => setText(event.target.value)}

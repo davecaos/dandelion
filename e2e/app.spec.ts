@@ -31,19 +31,22 @@ test("adds a pasted link with the button, which does not open the file dialog", 
   await openApp(page, { linkMs: 5000 });
   const input = page.getByRole("textbox", { name: "Magnet or torrent link" });
   const form = page.locator("form");
-  const border = () =>
-    form.evaluate((element) => getComputedStyle(element).borderColor);
-  const empty = await border();
+  const outline = () =>
+    form.evaluate((element) => getComputedStyle(element).outlineStyle);
+  const inputBorder = () =>
+    input.evaluate((element) => getComputedStyle(element).borderColor);
+  expect(await outline()).toBe("none");
+  const ownBorder = await inputBorder();
 
   await input.fill(" magnet:?xt=good ");
-  expect(await border()).not.toBe(empty);
+  expect(await outline()).toBe("solid");
+  await expect(form).toHaveCSS("outline-offset", "4px");
+  expect(await inputBorder()).toBe(ownBorder);
+  const button = form.getByRole("button", { name: "Add link" });
+  const preferences = page.getByRole("button", { name: "Preferences" });
   const outer = (await form.boundingBox())!;
-  const button = page.getByRole("button", { name: "Add link" });
-  for (const inner of [input, button]) {
-    const box = (await inner.boundingBox())!;
-    expect(box.x).toBeGreaterThan(outer.x);
-    expect(box.x + box.width).toBeLessThan(outer.x + outer.width);
-  }
+  const reach = outer.x + outer.width + 6;
+  expect((await preferences.boundingBox())!.x).toBeGreaterThan(reach);
   await button.click();
   await expect(button).toBeDisabled();
   await input.press("Enter");
@@ -51,7 +54,7 @@ test("adds a pasted link with the button, which does not open the file dialog", 
 
   await expect(page.getByRole("listitem")).toHaveText(/good/);
   await expect(input).toHaveValue("");
-  expect(await border()).toBe(empty);
+  expect(await outline()).toBe("none");
   await expect(page.getByRole("button", { name: "Add torrent" })).toBeEnabled();
   expect(await calls(page)).toEqual([["add_link", { link: "magnet:?xt=good" }]]);
 });
