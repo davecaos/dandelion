@@ -85,6 +85,7 @@ To try quitting, sleeping or shutting down, remember that `power::run` really do
 
 3. **Register it** in `handler` in `commands.rs`. Without this it compiles, but the UI gets an error when it calls it.
 4. **Add a typed function** in [`src/api.ts`](../src/api.ts). `info_hash` in Rust is `infoHash` in TypeScript.
+5. **Add what it sends** to [`src/api.calls.json`](../src/api.calls.json), and the call to `src/api.test.ts`.
 
 The app's own commands need no entry in `capabilities/`. A plugin function called from TypeScript does.
 
@@ -136,7 +137,7 @@ cargo clippy --all-targets
 
 Tests live at the end of each file. They use an in-memory database and, where a session is needed, one with no network (`offline_state` in `torrents.rs`, or `Show` for one that already has a torrent). Those for links talk only to servers they start on this computer. Keep it that way: `AppState::new` joins the DHT and asks the router to open a port.
 
-The tests in `commands.rs` call the commands the way the UI does, with the same names and JSON as `src/api.ts`, in an app without a window ([`tauri::test`](https://docs.rs/tauri/latest/tauri/test/index.html)). They must not call `install` or `open_installed`, which replace and open the real app in Applications, or show a torrent in the file manager.
+The tests in `commands.rs` call the commands the way the UI does, in an app without a window ([`tauri::test`](https://docs.rs/tauri/latest/tauri/test/index.html)). [`src/api.calls.json`](../src/api.calls.json) has what `src/api.ts` sends with each command: `src/api.test.ts` checks that it sends exactly that, and the Rust tests that the commands accept it. They must not call `open_installed`, which quits the app in Applications and opens it again, or show a torrent in the file manager. `install` is safe: it refuses to run outside a disk image.
 
 ## Dependencies
 

@@ -180,9 +180,9 @@ pub async fn cancel_after_downloads(state: State<'_, AppState>) -> Result<(), St
 mod tests {
     use std::time::Duration;
 
-    use serde_json::{json, Value};
+    use serde_json::{json, Map, Value};
     use tauri::async_runtime::block_on;
-    use tauri::ipc::{CallbackFn, InvokeBody};
+    use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
     use tauri::test::{
         get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY,
     };
@@ -191,6 +191,11 @@ mod tests {
 
     use super::*;
     use crate::torrents::tests::{offline_state, Show};
+
+    /// What `src/api.ts` sends with each command. `src/api.test.ts` checks that it does.
+    fn calls_of_the_ui() -> Map<String, Value> {
+        serde_json::from_str(include_str!("../../src/api.calls.json")).unwrap()
+    }
 
     struct Ui(WebviewWindow<MockRuntime>);
 
@@ -212,6 +217,11 @@ mod tests {
         }
 
         fn call(&self, command: &str, args: Value) -> Result<Value, Value> {
+            self.respond(command, args)
+                .map(|body| body.deserialize().unwrap())
+        }
+
+        fn respond(&self, command: &str, args: Value) -> Result<InvokeResponseBody, Value> {
             let url = if cfg!(windows) {
                 "http://tauri.localhost"
             } else {
@@ -226,7 +236,7 @@ mod tests {
                 headers: Default::default(),
                 invoke_key: INVOKE_KEY.to_owned(),
             };
-            get_ipc_response(&self.0, request).map(|body| body.deserialize().unwrap())
+            get_ipc_response(&self.0, request)
         }
 
         fn list(&self) -> Vec<Value> {
@@ -248,6 +258,36 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+    }
+
+    #[test]
+    fn accepts_every_call_of_the_ui() {
+        let ui = Ui::new(block_on(offline_state(&std::env::temp_dir())));
+        let mut calls = calls_of_the_ui();
+        // It quits the app in Applications and opens it again.
+        calls.remove("open_installed").unwrap();
+        // Two calls at once share a temporary file, and another test makes this one.
+        calls.remove("applications_icon").unwrap();
+
+        for (command, args) in calls {
+            if let Err(error) = ui.call(&command, args) {
+                let text = error.as_str().unwrap();
+                assert!(!text.starts_with("invalid args"), "{text}");
+                assert_ne!(text, format!("Command {command} not found"));
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sends_the_applications_icon_of_the_system_as_bytes() {
+        let ui = Ui::new(block_on(offline_state(&std::env::temp_dir())));
+
+        let Ok(InvokeResponseBody::Raw(icon)) = ui.respond("applications_icon", json!({})) else {
+            panic!("the icon was not sent as bytes");
+        };
+
+        assert!(icon.starts_with(b"\x89PNG"));
     }
 
     #[test]
@@ -342,36 +382,30 @@ mod tests {
         assert_eq!(files[0]["path"], "1.mkv");
         assert_eq!(files[1]["bytes"], 32768);
 
-        let settings = json!({ "downloadLimit": 65536, "uploadLimit": 32768, "onlyFiles": [1] });
-        ui.call(
-            "update_torrent_settings",
-            json!({ "infoHash": show.info_hash, "settings": settings }),
-        )
-        .unwrap();
+        let mut update = calls_of_the_ui()["update_torrent_settings"].clone();
+        update["infoHash"] = json!(show.info_hash);
+        ui.call("update_torrent_settings", update.clone()).unwrap();
 
         let options = ui.call("torrent_options", args).unwrap();
-        assert_eq!(options["settings"], settings);
+        assert_eq!(options["settings"], update["settings"]);
     }
 
     #[test]
     fn saves_the_preferences() {
         let ui = Ui::new(block_on(offline_state(&std::env::temp_dir())));
-        let mut settings = json!({
+        let defaults = json!({
             "afterDownloads": "nothing",
             "scheduleEnabled": false,
             "schedule": vec![["active"; 24]; 7],
             "maxDownloads": 3,
         });
-        assert_eq!(ui.call("app_settings", json!({})), Ok(settings.clone()));
+        assert_eq!(ui.call("app_settings", json!({})), Ok(defaults));
 
-        settings["afterDownloads"] = json!("quit");
-        settings["scheduleEnabled"] = json!(true);
-        settings["schedule"][6][23] = json!("off");
-        settings["maxDownloads"] = Value::Null;
-        ui.call("update_app_settings", json!({ "settings": settings }))
-            .unwrap();
+        let update = calls_of_the_ui()["update_app_settings"].clone();
+        ui.call("update_app_settings", update.clone()).unwrap();
 
-        assert_eq!(ui.call("app_settings", json!({})), Ok(settings));
+        let saved = ui.call("app_settings", json!({})).unwrap();
+        assert_eq!(saved, update["settings"]);
     }
 
     #[test]
@@ -408,6 +442,7 @@ mod tests {
                 "is not loaded",
             ),
             ("pause_torrent", json!({}), "infoHash"),
+            ("install", json!({}), "already installed"),
         ];
 
         for (command, args, expected) in cases {

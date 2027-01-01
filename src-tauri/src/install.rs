@@ -165,12 +165,6 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn reads_the_applications_icon_of_the_system() {
-        assert!(applications_icon().unwrap().starts_with(b"\x89PNG"));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
     fn quits_only_the_programs_of_the_bundle() {
         use std::os::unix::process::CommandExt;
 

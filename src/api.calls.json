@@ -1,0 +1,38 @@
+{
+  "installer": {},
+  "applications_icon": {},
+  "install": {},
+  "open_installed": {},
+  "list_torrents": {},
+  "add_torrent": { "path": "missing.torrent" },
+  "add_link": { "link": "ftp://example.com/a.torrent" },
+  "pause_torrent": { "infoHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+  "resume_torrent": { "infoHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+  "move_torrent": { "infoHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "index": 1 },
+  "remove_torrent": { "infoHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "deleteFiles": true },
+  "reveal_torrent": { "infoHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+  "torrent_options": { "infoHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+  "update_torrent_settings": {
+    "infoHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "settings": { "downloadLimit": 65536, "uploadLimit": 32768, "onlyFiles": [1] }
+  },
+  "app_settings": {},
+  "update_app_settings": {
+    "settings": {
+      "afterDownloads": "quit",
+      "scheduleEnabled": true,
+      "schedule": [
+        ["off", "off", "off", "off", "off", "off", "off", "off", "active", "active", "active", "active", "active", "active", "active", "active", "downloading", "downloading", "downloading", "downloading", "seeding", "seeding", "seeding", "seeding"],
+        ["off", "off", "off", "off", "off", "off", "off", "off", "active", "active", "active", "active", "active", "active", "active", "active", "downloading", "downloading", "downloading", "downloading", "seeding", "seeding", "seeding", "seeding"],
+        ["off", "off", "off", "off", "off", "off", "off", "off", "active", "active", "active", "active", "active", "active", "active", "active", "downloading", "downloading", "downloading", "downloading", "seeding", "seeding", "seeding", "seeding"],
+        ["off", "off", "off", "off", "off", "off", "off", "off", "active", "active", "active", "active", "active", "active", "active", "active", "downloading", "downloading", "downloading", "downloading", "seeding", "seeding", "seeding", "seeding"],
+        ["off", "off", "off", "off", "off", "off", "off", "off", "active", "active", "active", "active", "active", "active", "active", "active", "downloading", "downloading", "downloading", "downloading", "seeding", "seeding", "seeding", "seeding"],
+        ["off", "off", "off", "off", "off", "off", "off", "off", "active", "active", "active", "active", "active", "active", "active", "active", "downloading", "downloading", "downloading", "downloading", "seeding", "seeding", "seeding", "seeding"],
+        ["off", "off", "off", "off", "off", "off", "off", "off", "active", "active", "active", "active", "active", "active", "active", "active", "downloading", "downloading", "downloading", "downloading", "seeding", "seeding", "seeding", "seeding"]
+      ],
+      "maxDownloads": 5
+    }
+  },
+  "automation_status": {},
+  "cancel_after_downloads": {}
+}
