@@ -722,7 +722,14 @@ pub(crate) mod tests {
 
         assert_eq!(first_free_port(port..port + 1), None);
         drop(taken);
-        assert_eq!(first_free_port(port..port + 1), Some(port));
+        // A program that another test launches can hold the port for a moment.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut free = first_free_port(port..port + 1);
+        while free.is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            free = first_free_port(port..port + 1);
+        }
+        assert_eq!(free, Some(port));
     }
 
     #[test]
