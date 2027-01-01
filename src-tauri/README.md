@@ -22,7 +22,8 @@ React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqb
 | `src/settings.rs`   | The settings of a torrent and the rules they must follow.                            |
 | `src/automation.rs` | The preferences of the app, the weekly schedule, and when the downloads count as finished. |
 | `src/queue.rs`      | Decides which torrents download now and which ones wait.                             |
-| `src/power.rs`, `src/power/` | Quits the app, puts the computer to sleep or shuts it down. There is one file for each system, and only the one for the current system is compiled. |
+| `src/discard.rs`    | Finds the downloaded files of a torrent and moves them to the Trash.                 |
+| `src/power.rs`, `src/power/` | Quits the app, puts the computer to sleep or shuts it down, and keeps it awake while something downloads. There is one file for each system, and only the one for the current system is compiled. |
 | `src/install.rs`    | Copies the app to Applications when it runs from the macOS disk image.               |
 | `src/file_kind.rs`  | Tells the type of a file from its extension.                                         |
 | `tauri.conf.json`   | App name, window size, icons and build commands.                                     |
@@ -35,7 +36,7 @@ React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqb
 - **The librqbit session** knows what is happening now: progress, speeds, peers and state. It lives in memory only.
 - **The database** knows what must survive a restart: the `.torrent` file, the folder it downloads to, whether it is paused, its place in the list, and its settings.
 
-When the app starts, `AppState::new` reads the database and loads every torrent into the session, which checks the files already on disk. A torrent that cannot be loaded stays in the list as an error, and the others go on.
+When the app starts, `AppState::new` reads the database and loads every torrent into the session, which checks the files already on disk. A torrent that cannot be loaded stays in the list as an error, and the others go on. If the reason is that its folder is not there, `follow_folder` loads it when the folder is back.
 
 `list` joins both into `TorrentView`, which is what the UI receives once a second. A torrent is identified everywhere by its info hash.
 
@@ -55,10 +56,11 @@ The copy in Applications has no quarantine mark, because the user already let ma
 
 ### The schedule, the queue and the end of the downloads
 
-A thread started in `lib.rs` calls `AppState::tick` once a second. It does two things:
+A thread started in `lib.rs` calls `AppState::tick` once a second. It does three things:
 
 - **Applies the schedule and the queue.** `arrange` pauses or resumes each torrent in the session. The `paused` column is only what the user chose, so a torrent that is paused in the session and not in the database is waiting. The UI gets it as `scheduled` if the schedule does not let it run now, and as `queued` if it does.
 - **Notices that the downloads finished.** `Batch` remembers which torrents were unfinished. When none is left and at least one finished, it counts down a minute and then `power::run` does what the user chose.
+- **Says whether to keep the computer awake**, which is while something is downloading. `lib.rs` passes the answer to `power::Awake`, always from the same thread, because Windows needs it.
 
 librqbit has no queue or priorities. `Queue` gives the places there are, `max_downloads`, to the unfinished torrents that the user and the schedule allow, in the order of the `position` column. A download that receives nothing for a minute goes on, but leaves its place to the next one, so a torrent without peers at the top does not stop the others. Torrents that are seeding, being checked or paused by the user take no place.
 
@@ -100,7 +102,8 @@ The app's own commands need no entry in `capabilities/`. A plugin function calle
 - **Errors:** return them with `?`, and add `.with_context(...)` saying what was being done. The user reads that text. Use `ensure!` and `bail!` for rules that are not met.
 - **Data from the UI is not trusted.** Check it before saving it, as `TorrentSettings::validate` does.
 - **Types sent to the UI** derive `Serialize` with `#[serde(rename_all = "camelCase")]`, and have a matching type in `api.ts`.
-- **Only delete the user's files when they ask for it.** `remove_torrent` takes the answer from the UI as `delete_files`. Always pass `false` to `Session::delete`.
+- **Only delete the user's files when they ask for it.** `remove_torrent` takes the answer from the UI as `delete_files`. Always pass `false` to `Session::delete`. They go to the Trash, and a file that cannot be moved there stays where it is.
+- **A link opened from another app is not added by itself**, because any web page can open one. `open_link` keeps it until the UI asks for it with `take_link`, and the user decides.
 - **Never open a downloaded file.** `reveal_torrent` only shows it in its folder, because a torrent can contain a program.
 
 ### Changing what is stored
@@ -145,7 +148,7 @@ cargo clippy --all-targets
 
 Tests live at the end of each file. They use an in-memory database and, where a session is needed, one with no network (`offline_state` in `torrents.rs`, or `Show` for one that already has a torrent). Those for links talk only to servers they start on this computer. Keep it that way: `AppState::new` joins the DHT and asks the router to open a port.
 
-The tests in `commands.rs` call the commands the way the UI does, in an app without a window ([`tauri::test`](https://docs.rs/tauri/latest/tauri/test/index.html)). [`src/api.calls.json`](../src/api.calls.json) has what `src/api.ts` sends with each command: `src/api.test.ts` checks that it sends exactly that, and the Rust tests that the commands accept it. They must not call `open_installed`, which quits the app in Applications and opens it again, or show a torrent in the file manager. `install` is safe: it refuses to run outside a disk image.
+The tests in `commands.rs` call the commands the way the UI does, in an app without a window ([`tauri::test`](https://docs.rs/tauri/latest/tauri/test/index.html)). [`src/api.calls.json`](../src/api.calls.json) has what `src/api.ts` sends with each command: `src/api.test.ts` checks that it sends exactly that, and the Rust tests that the commands accept it. They must not call `open_installed`, which quits the app in Applications and opens it again, or show a torrent in the file manager. `offline_state` deletes files instead of moving them to the Trash, so that the tests leave nothing in it. `install` is safe: it refuses to run outside a disk image.
 
 ## Dependencies
 

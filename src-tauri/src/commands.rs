@@ -21,6 +21,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         open_installed,
         add_torrent,
         add_link,
+        take_link,
         list_torrents,
         pause_torrent,
         resume_torrent,
@@ -73,6 +74,11 @@ pub async fn add_torrent(path: String, state: State<'_, AppState>) -> Result<(),
 #[tauri::command]
 pub async fn add_link(link: String, state: State<'_, AppState>) -> Result<(), String> {
     state.add_link(&link).await.map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn take_link(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    Ok(state.take_link())
 }
 
 #[tauri::command]
@@ -325,6 +331,20 @@ mod tests {
                 "error": null,
             })]
         );
+    }
+
+    #[test]
+    fn hands_over_once_the_last_link_that_was_opened() {
+        let state = block_on(offline_state(&std::env::temp_dir()));
+        state.open_link("magnet:?xt=first".to_owned());
+        state.open_link("magnet:?xt=last".to_owned());
+        let ui = Ui::new(state);
+
+        let take = || ui.call("take_link", json!({})).unwrap();
+
+        assert_eq!(take(), "magnet:?xt=last");
+        assert_eq!(take(), Value::Null);
+        assert!(ui.list().is_empty());
     }
 
     #[test]

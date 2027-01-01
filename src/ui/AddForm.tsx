@@ -1,21 +1,33 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { CircleNotchIcon, PlusIcon } from "@phosphor-icons/react";
 import IconButton from "../components/IconButton";
 import TextField from "../components/TextField";
 
 interface Props {
+  /** A link that was clicked in another app. It waits until the form is free. */
+  openedLink: string | null;
+  onLinkShown: () => void;
   onChooseFiles: () => void;
   /** Tells whether the link was added. */
   onAddLink: (link: string) => Promise<boolean>;
 }
 
-function AddForm({ onChooseFiles, onAddLink }: Props) {
+function AddForm({ openedLink, onLinkShown, onChooseFiles, onAddLink }: Props) {
+  const input = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   const [adding, setAdding] = useState(false);
   const link = text.trim();
   const hasLink = link !== "";
   const label = hasLink ? "Add link" : "Add torrent";
+
+  useEffect(() => {
+    if (openedLink !== null && !adding) {
+      setText(openedLink);
+      input.current?.focus();
+      onLinkShown();
+    }
+  }, [openedLink, adding, onLinkShown]);
 
   async function addLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -36,6 +48,7 @@ function AddForm({ onChooseFiles, onAddLink }: Props) {
       aria-busy={adding}
     >
       <TextField
+        ref={input}
         className={`min-w-0 flex-1 outline-none ${hasLink ? "" : "focus:border-accent"}`}
         type="text"
         value={text}

@@ -20,6 +20,7 @@ import {
   resumeTorrent,
   revealTorrent,
   setDownloadFolder,
+  takeLink,
   torrentOptions,
   updateAppSettings,
   updateTorrentSettings,
@@ -65,10 +66,15 @@ function App() {
   const [preferences, setPreferences] = useState<AppSettings | null>(null);
   /** The folder to suggest, until the user chooses where to download. */
   const [suggestedFolder, setSuggestedFolder] = useState<string | null>(null);
+  const [openedLink, setOpenedLink] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Torrent | null>(null);
 
   async function refresh() {
     try {
+      const link = await takeLink();
+      if (link !== null) {
+        setOpenedLink(link);
+      }
       const [list, status] = await Promise.all([
         listTorrents(),
         automationStatus(),
@@ -189,6 +195,8 @@ function App() {
             )}
             <div className="flex max-w-lg min-w-0 flex-1 basis-72 items-center gap-4">
               <AddForm
+                openedLink={openedLink}
+                onLinkShown={() => setOpenedLink(null)}
                 onChooseFiles={() => run(chooseTorrents)}
                 onAddLink={(link) => run(() => addLink(link))}
               />

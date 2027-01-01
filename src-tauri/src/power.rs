@@ -6,6 +6,7 @@ mod system;
 use std::process::Command;
 
 use anyhow::{ensure, Context};
+use keepawake::KeepAwake;
 use tauri::AppHandle;
 
 use crate::automation::AfterDownloads;
@@ -31,6 +32,36 @@ pub fn run(action: AfterDownloads, app: &AppHandle) -> anyhow::Result<()> {
     }
 }
 
+/// Keeps the computer from going to sleep because nobody is using it. It has to stay in one
+/// thread, because Windows forgets the request when the thread that made it ends.
+#[derive(Default)]
+pub struct Awake {
+    wanted: bool,
+    request: Option<KeepAwake>,
+}
+
+impl Awake {
+    pub fn set(&mut self, wanted: bool) -> anyhow::Result<()> {
+        if wanted == self.wanted {
+            return Ok(());
+        }
+        // Before asking, so that a failure is not reported again every second.
+        self.wanted = wanted;
+        self.request = None;
+        if wanted {
+            let request = keepawake::Builder::default()
+                .idle(true)
+                .reason("Downloading torrents")
+                .app_name("Dandelion")
+                .app_reverse_domain("com.dandelion.desktop")
+                .create()
+                .context("keeping the computer awake")?;
+            self.request = Some(request);
+        }
+        Ok(())
+    }
+}
+
 /// Returns what the command wrote.
 pub fn execute(command: &mut Command) -> anyhow::Result<String> {
     let output = command
@@ -53,6 +84,25 @@ mod tests {
     fn quitting_is_always_possible() {
         assert!(check(AfterDownloads::Nothing).is_ok());
         assert!(check(AfterDownloads::Quit).is_ok());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn keeps_the_computer_awake_only_while_it_is_wanted() {
+        let owner = format!("pid {}(", std::process::id());
+        let is_kept_awake = || {
+            let assertions = execute(Command::new("pmset").args(["-g", "assertions"])).unwrap();
+            assertions
+                .lines()
+                .any(|line| line.contains(&owner) && line.contains("PreventUserIdleSystemSleep"))
+        };
+        let mut awake = Awake::default();
+
+        awake.set(true).unwrap();
+        assert!(is_kept_awake());
+
+        awake.set(false).unwrap();
+        assert!(!is_kept_awake());
     }
 
     #[test]

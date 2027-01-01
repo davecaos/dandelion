@@ -1,7 +1,15 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { BURST_MS } from "../src/ui/Flowers";
-import { calls, firstRun, openApp, openInstaller, torrent, week } from "./fakeBackend";
+import {
+  calls,
+  firstRun,
+  openApp,
+  openInstaller,
+  openLink,
+  torrent,
+  week,
+} from "./fakeBackend";
 
 test("shows an empty list after the loading animation", async ({ page }) => {
   await openApp(page);
@@ -163,6 +171,42 @@ test("keeps a link that could not be added, to try it again", async ({
   await expect(input).toHaveValue("magnet:?xt=bad");
   await expect(page.getByRole("button", { name: "Add link" })).toBeEnabled();
   expect(await calls(page)).toEqual([["add_link", { link: "magnet:?xt=bad" }]]);
+});
+
+test("shows a link that was clicked in another app, and adds it only when asked", async ({
+  page,
+}) => {
+  await openApp(page, { openedLink: "magnet:?xt=good" });
+  const input = page.getByRole("textbox", { name: "Magnet or torrent link" });
+
+  await expect(input).toHaveValue("magnet:?xt=good");
+  await expect(input).toBeFocused();
+  await page.clock.runFor(3000);
+  expect(await calls(page)).toEqual([]);
+
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("listitem")).toHaveText(/good/);
+  await expect(input).toHaveValue("");
+  await page.clock.runFor(3000);
+  await expect(input).toHaveValue("");
+  expect(await calls(page)).toEqual([["add_link", { link: "magnet:?xt=good" }]]);
+});
+
+test("does not replace a link that is being added with one that was clicked", async ({
+  page,
+}) => {
+  await openApp(page, { linkMs: 5000 });
+  const input = page.getByRole("textbox", { name: "Magnet or torrent link" });
+  await input.fill("magnet:?xt=good");
+  await input.press("Enter");
+
+  await openLink(page, "magnet:?xt=other");
+  await page.clock.runFor(2000);
+  await expect(input).toHaveValue("magnet:?xt=good");
+
+  await page.clock.runFor(3000);
+  await expect(page.getByRole("listitem")).toHaveText(/good/);
+  await expect(input).toHaveValue("magnet:?xt=other");
 });
 
 test("shows the button to add torrents to the left of the preferences", async ({

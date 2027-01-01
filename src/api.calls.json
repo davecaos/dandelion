@@ -6,6 +6,7 @@
   "list_torrents": {},
   "add_torrent": { "path": "missing.torrent" },
   "add_link": { "link": "ftp://example.com/a.torrent" },
+  "take_link": {},
   "pause_torrent": { "infoHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
   "resume_torrent": { "infoHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
   "move_torrent": { "infoHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "index": 1 },

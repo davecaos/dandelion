@@ -20,6 +20,7 @@ const CALL: Record<keyof typeof api, () => Promise<unknown>> = {
   listTorrents: () => api.listTorrents(),
   addTorrent: () => api.addTorrent("missing.torrent"),
   addLink: () => api.addLink("ftp://example.com/a.torrent"),
+  takeLink: () => api.takeLink(),
   pauseTorrent: () => api.pauseTorrent(HASH),
   resumeTorrent: () => api.resumeTorrent(HASH),
   moveTorrent: () => api.moveTorrent(HASH, 1),

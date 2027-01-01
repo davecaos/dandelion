@@ -29,16 +29,18 @@ There are no installers for Windows or Linux yet, but you can [build the app](#b
 
 - Add one or more `.torrent` files from a file dialog.
 - Choose where torrents are downloaded. Dandelion asks the first time it opens, suggests the Downloads folder of the system, and lets you change it in the preferences.
-- Paste a magnet link, an info hash or the address of a `.torrent` file at the top of the window, and press Enter or the + button.
+- Paste a magnet link, an info hash or the address of a `.torrent` file at the top of the window, and press Enter or the + button. If the link asks for only some of the files, only those are downloaded.
+- Click a magnet link in the browser to open Dandelion with the link ready to add.
 - A download queue: the torrents at the top of the list go first, three at a time, and the others wait. You can change that number or remove the limit in the preferences. A download that receives nothing for a minute stops counting, so it does not hold back the next one.
 - Drag a torrent up or down to change its priority, or press Alt with the up or down arrow.
 - A live list with progress, state (checking files, downloading, seeding, waiting for schedule, queued, paused or error), size, download and upload speed, connected peers and time left.
 - An icon on each torrent for the type of file it is: folder, video, audio, image, document, archive or disk image.
 - Click a torrent to show its files in the folder they download to.
-- Pause, resume and remove a torrent. Removing asks whether to delete the downloaded files too.
+- Pause, resume and remove a torrent. Removing asks whether to move the downloaded files to the Trash too.
 - Settings for each torrent: a download limit, an upload limit and which files to download.
 - A weekly schedule for all torrents: for each hour, download and seed, only download, only seed, or neither. Turning it off keeps the hours you chose.
 - When the downloads finish, Dandelion can quit, put the computer to sleep or shut it down. It gives you a minute to cancel.
+- The computer does not go to sleep on its own while something is downloading. The screen can still turn off.
 - The list is saved in a local SQLite database and restored when the app starts. Paused torrents stay paused.
 
 ## Stack
@@ -127,18 +129,18 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 ## Limitations
 
 - A magnet link is added once another peer sends the list of its files. If nobody does in a minute, Dandelion says so and keeps the link there to try again.
-- A magnet link downloads every file of its torrent, even if the link asks for only some. You can choose them in the settings of the torrent.
-- Magnet links have to be pasted: clicking one in the browser does not open Dandelion. Those that are only for BitTorrent v2 do not work.
+- Magnet links that are only for BitTorrent v2 do not work.
+- If another app already opens magnet links, the system or the browser decides which one to use. On Linux, clicking a link only works if Dandelion was installed from a package, not with the AppImage.
 - Changing the download folder is only for new torrents. Those already in the list stay in the folder they were added to, and cannot be moved from Dandelion.
-- If the disk of a torrent is not connected when Dandelion opens, the torrent shows an error. Connect the disk and open Dandelion again.
+- If the disk of a torrent is not connected, the torrent shows an error and goes on when you connect it. This only works with folders chosen in Dandelion, and not if the system leaves an empty folder in the place of the disk, as some Linux setups do.
 - A file in the download folder with the same name as one in the torrent is checked and reused, and the parts that do not match are overwritten.
 - Files are checked again every time the app starts, which takes a while for large torrents.
-- Deleting the downloaded files of a torrent is permanent: they do not go to the Trash.
+- Files that cannot be moved to the Trash, such as those on some network disks, stay where they are, and Dandelion tells you. On macOS, the Trash may not offer Put Back for them.
 - Changing the speed limit of a torrent checks its files again before it goes on.
 - The order of the list decides which torrents download, not how the speed is shared among the ones that are downloading.
 - Files that are not chosen still appear in the folder, empty or partly downloaded.
 - The app listens for peers on the first free TCP port from 4240 to 4259 and asks the router to forward it over UPnP.
-- The schedule does not open Dandelion or wake the computer. If the computer goes to sleep because nobody is using it, the downloads stop.
+- The schedule does not open Dandelion or wake the computer. If you put the computer to sleep or close the lid of a laptop, the downloads stop.
 - The action for when the downloads finish needs at least one to finish while the app is open. It does not wait for seeding, or for torrents that are paused or have an error, but it does wait for those the schedule or the queue is holding back.
 - On macOS, shutting down needs permission to control System Events. macOS asks for it when you choose that option, and may ask again after an update, because the app is not signed with an Apple Developer ID.
 - A shutdown is a normal one, so another app with unsaved changes can stop it.

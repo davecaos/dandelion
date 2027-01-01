@@ -13,6 +13,7 @@ type Args = Record<string, unknown>;
 declare global {
   interface Window {
     calls: [command: string, args: Args][];
+    openLink: (link: string) => void;
   }
 }
 
@@ -29,6 +30,8 @@ export interface Backend {
   pickedFolder: string | null;
   /** How long it takes to find the torrent of a link. */
   linkMs: number;
+  /** A link that was clicked in another app. */
+  openedLink: string | null;
   options: TorrentOptions;
   settings: AppSettings;
   automation: AutomationStatus;
@@ -77,12 +80,16 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
       picked,
       pickedFolder,
       linkMs,
+      openedLink,
       options,
       settings,
       automation,
       added,
     }) => {
       window.calls = [];
+      window.openLink = (link) => {
+        openedLink = link;
+      };
       const find = (args: Args) =>
         torrents.find(({ infoHash }) => infoHash === args.infoHash)!;
       const commands: Record<string, (args: Args) => unknown> = {
@@ -121,6 +128,11 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
             throw "nobody sent this torrent";
           }
           torrents.push(added);
+        },
+        take_link: () => {
+          const link = openedLink;
+          openedLink = null;
+          return link;
         },
         pause_torrent: (args) => {
           find(args).state = "paused";
@@ -170,6 +182,7 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
                 "installer",
                 "applications_icon",
                 "list_torrents",
+                "take_link",
                 "app_settings",
                 "plugin:path|resolve_directory",
                 "automation_status",
@@ -191,6 +204,7 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
       picked: [],
       pickedFolder: null,
       linkMs: 0,
+      openedLink: null,
       options: {
         settings: { downloadLimit: null, uploadLimit: null, onlyFiles: null },
         files: [],
@@ -219,6 +233,11 @@ export async function openInstaller(
 ) {
   await fakeRust(page, backend);
   await page.goto("/");
+}
+
+/** Clicks a link in another app. */
+export function openLink(page: Page, link: string) {
+  return page.evaluate((link) => window.openLink(link), link);
 }
 
 export function calls(page: Page) {

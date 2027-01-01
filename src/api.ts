@@ -114,6 +114,11 @@ export function addLink(link: string): Promise<void> {
   return invoke("add_link", { link });
 }
 
+/** A link that was clicked in another app. Each one is returned once. */
+export function takeLink(): Promise<string | null> {
+  return invoke("take_link");
+}
+
 export function pauseTorrent(infoHash: string): Promise<void> {
   return invoke("pause_torrent", { infoHash });
 }

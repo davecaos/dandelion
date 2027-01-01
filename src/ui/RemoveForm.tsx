@@ -9,8 +9,7 @@ function RemoveForm({ onCancel, onRemove }: Props) {
   return (
     <>
       <p className="mb-4">
-        Do you also want to delete the downloaded files? They are deleted for
-        good, without going to the Trash.
+        Do you also want to remove the downloaded files? They go to the Trash.
       </p>
       <div className="flex justify-end gap-2">
         <Button onClick={onCancel}>Cancel</Button>

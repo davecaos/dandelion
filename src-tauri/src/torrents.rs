@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::ErrorKind;
+use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -11,14 +11,15 @@ use anyhow::{bail, ensure, Context};
 use librqbit::dht::Id20;
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, FileInfos,
-    ListenerOptions, Magnet, ManagedTorrent, Session, SessionOptions, TorrentStats,
-    TorrentStatsState,
+    ListOnlyResponse, ListenerOptions, Magnet, ManagedTorrent, Session, SessionOptions,
+    TorrentStats, TorrentStatsState,
 };
 use serde::Serialize;
 use tauri::async_runtime;
 
 use crate::automation::{AppSettings, AutomationStatus, Batch, Progress, Slot, Step};
 use crate::db::{Db, StoredTorrent};
+use crate::discard;
 use crate::file_kind::FileKind;
 use crate::queue::{Activity, Queue};
 use crate::settings::TorrentSettings;
@@ -162,34 +163,85 @@ fn file_kind(files: &FileInfos) -> FileKind {
     }
 }
 
-/// The folder that was chosen for a torrent. One with several files has its own inside it.
 fn chosen_folder(handle: &ManagedTorrent) -> anyhow::Result<PathBuf> {
-    let folder = handle.output_folder();
-    if handle.with_metadata(|metadata| metadata.file_infos.len())? < 2 {
-        return Ok(folder.to_owned());
-    }
-    let parent = folder.parent().context("the torrent has no folder")?;
-    Ok(parent.to_owned())
+    let file_count = handle.with_metadata(|metadata| metadata.file_infos.len())?;
+    chosen_for(handle.output_folder(), file_count)
 }
 
-/// Deletes files, and the folders inside `root` that are left empty. Returns what went wrong.
-fn delete_files(files: &[PathBuf], root: &Path) -> Vec<String> {
-    let mut failures = Vec::new();
-    for file in files {
-        match std::fs::remove_file(file) {
-            Err(error) if error.kind() != ErrorKind::NotFound => {
-                failures.push(format!("{}: {error}", file.display()));
-            }
-            _ => {}
-        }
-        for folder in file.ancestors().skip(1).take_while(|path| *path != root) {
-            // It fails when there is something else in the folder, which has to stay.
-            if std::fs::remove_dir(folder).is_err() {
-                break;
-            }
+/// The folder that was chosen for a torrent. One with several files has its own inside it.
+fn chosen_for(output_folder: &Path, file_count: usize) -> anyhow::Result<PathBuf> {
+    if file_count < 2 {
+        return Ok(output_folder.to_owned());
+    }
+    let parent = output_folder.parent();
+    Ok(parent.context("the torrent has no folder")?.to_owned())
+}
+
+/// The folder that was chosen for a torrent is not there, which happens when its disk is not
+/// connected.
+#[derive(Debug)]
+struct MissingFolder(PathBuf);
+
+impl fmt::Display for MissingFolder {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        write!(
+            formatter,
+            "the folder {} is not there, connect its disk to continue",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for MissingFolder {}
+
+/// Why a torrent of the list is not in the session.
+struct Unloaded {
+    reason: String,
+    /// The torrent is loaded again when this folder is back.
+    missing_folder: Option<PathBuf>,
+}
+
+impl From<&anyhow::Error> for Unloaded {
+    fn from(error: &anyhow::Error) -> Self {
+        let missing = error.downcast_ref::<MissingFolder>();
+        Self {
+            reason: format!("{error:#}"),
+            missing_folder: missing.map(|MissingFolder(folder)| folder.clone()),
         }
     }
-    failures
+}
+
+/// What a link leads to.
+struct Found {
+    torrent_file: Vec<u8>,
+    /// The peers that were found on the way.
+    peers: Vec<SocketAddr>,
+    /// The files a magnet link asks for. `None` means every file.
+    only_files: Option<Vec<usize>>,
+}
+
+impl Found {
+    fn new(torrent_file: Vec<u8>) -> Self {
+        Self {
+            torrent_file,
+            peers: Vec::new(),
+            only_files: None,
+        }
+    }
+}
+
+/// What `arrange` found out about the torrents.
+struct Arranged {
+    progresses: Vec<(String, Progress)>,
+    /// Whether there is something to download now.
+    downloading: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Tick {
+    pub step: Step,
+    /// Whether going to sleep now would stop a download, or an action that is about to happen.
+    pub keep_awake: bool,
 }
 
 fn check_folder(folder: &Path) -> anyhow::Result<()> {
@@ -201,13 +253,15 @@ fn check_folder(folder: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn downloaded_files(handle: &ManagedTorrent) -> anyhow::Result<Vec<PathBuf>> {
+/// Relative to `root`, which has to be the folder that was chosen for the torrent.
+fn downloaded_files(handle: &ManagedTorrent, root: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let own = handle.output_folder().strip_prefix(root)?;
     handle.with_metadata(|metadata| {
         metadata
             .file_infos
             .iter()
             .filter(|file| !file.attrs.padding)
-            .map(|file| handle.output_folder().join(&file.relative_filename))
+            .map(|file| own.join(&file.relative_filename))
             .collect()
     })
 }
@@ -225,7 +279,11 @@ pub struct AppState {
     /// The Downloads folder of the system, which the session uses by default.
     default_folder: PathBuf,
     db: Db,
-    restore_errors: HashMap<String, String>,
+    unloaded: Mutex<HashMap<String, Unloaded>>,
+    /// Gets rid of a file or folder the user does not want.
+    discard: fn(&Path) -> anyhow::Result<()>,
+    /// A link that was clicked in another app, until the UI takes it.
+    opened_link: Mutex<Option<String>>,
     /// Held while torrents are paused, resumed, moved, reloaded or removed, so that `tick` never sees
     /// one halfway.
     changing: async_runtime::Mutex<()>,
@@ -257,22 +315,23 @@ impl AppState {
         .await
         .context("starting the torrent session")?;
 
-        let mut restore_errors = HashMap::new();
-        for stored in db.list()? {
-            if let Err(error) = load(&session, &db, &stored.info_hash, stored.paused).await {
-                restore_errors.insert(stored.info_hash, to_message(error));
-            }
-        }
-        Ok(Self {
+        let state = Self {
             session,
             default_folder: download_dir,
             db,
-            restore_errors,
+            unloaded: Mutex::default(),
+            discard: discard::move_to_trash,
+            opened_link: Mutex::default(),
             changing: async_runtime::Mutex::default(),
             queue: Mutex::default(),
             batch: Mutex::default(),
             failure: Mutex::default(),
-        })
+        };
+        for stored in state.db.list()? {
+            // The list shows the reason next to a torrent that fails.
+            let _ = state.load(&stored.info_hash, stored.paused).await;
+        }
+        Ok(state)
     }
 
     pub async fn add(&self, path: &str) -> anyhow::Result<()> {
@@ -284,24 +343,32 @@ impl AppState {
             "{path} is too large to be a torrent file"
         );
         let torrent_file = std::fs::read(path).with_context(|| format!("reading {path}"))?;
-        self.add_file(torrent_file, Vec::new()).await
+        self.add_file(Found::new(torrent_file)).await
     }
 
     /// Adds the torrent of a magnet link, of an info hash or of the address of a .torrent file.
     pub async fn add_link(&self, link: &str) -> anyhow::Result<()> {
-        let (torrent_file, peers) = tokio::time::timeout(LINK_TIMEOUT, self.find(link))
+        let found = tokio::time::timeout(LINK_TIMEOUT, self.find(link))
             .await
             .with_context(|| {
                 let seconds = LINK_TIMEOUT.as_secs();
                 format!("nobody sent this torrent in {seconds} seconds, try again later")
             })??;
-        self.add_file(torrent_file, peers).await
+        self.add_file(found).await
     }
 
-    /// Gets the .torrent file a link leads to, and the peers that were found on the way.
-    async fn find(&self, link: &str) -> anyhow::Result<(Vec<u8>, Vec<SocketAddr>)> {
+    /// Keeps a link for the UI. It is not added yet, because any web page can open one.
+    pub fn open_link(&self, link: String) {
+        *self.opened_link() = Some(link);
+    }
+
+    pub fn take_link(&self) -> Option<String> {
+        self.opened_link().take()
+    }
+
+    async fn find(&self, link: &str) -> anyhow::Result<Found> {
         if link.starts_with("http://") || link.starts_with("https://") {
-            return Ok((download_torrent_file(link).await?, Vec::new()));
+            return Ok(Found::new(download_torrent_file(link).await?));
         }
         let info_hash = Magnet::parse(link).ok().and_then(|magnet| magnet.as_id20());
         if let Some(info_hash) = info_hash {
@@ -316,18 +383,21 @@ impl AppState {
             .add_torrent(AddTorrent::from_url(link), Some(options))
             .await?
         {
-            AddTorrentResponse::ListOnly(found) => {
-                Ok((found.torrent_bytes.to_vec(), found.seen_peers))
-            }
+            AddTorrentResponse::ListOnly(found) => Ok(Found {
+                torrent_file: found.torrent_bytes.to_vec(),
+                peers: found.seen_peers,
+                only_files: found.only_files,
+            }),
             _ => unreachable!("list_only is set"),
         }
     }
 
-    async fn add_file(
-        &self,
-        torrent_file: Vec<u8>,
-        initial_peers: Vec<SocketAddr>,
-    ) -> anyhow::Result<()> {
+    async fn add_file(&self, found: Found) -> anyhow::Result<()> {
+        let Found {
+            torrent_file,
+            peers,
+            only_files,
+        } = found;
         let folder = self.folder_for(&torrent_file).await?;
         let folder = folder
             .to_str()
@@ -335,7 +405,8 @@ impl AppState {
         let options = AddTorrentOptions {
             overwrite: true,
             output_folder: Some(folder.to_owned()),
-            initial_peers: Some(initial_peers),
+            initial_peers: Some(peers),
+            only_files: only_files.clone(),
             ..Default::default()
         };
         let handle = match self
@@ -356,7 +427,7 @@ impl AppState {
             paused: false,
             folder: Some(folder.to_owned()),
         };
-        if let Err(error) = self.db.insert(&torrent, &torrent_file) {
+        if let Err(error) = self.save(&torrent, &torrent_file, only_files) {
             let removed = self.session.delete(info_hash.into(), false).await;
             return Err(match removed {
                 Ok(()) => error,
@@ -368,19 +439,31 @@ impl AppState {
         Ok(())
     }
 
+    fn save(
+        &self,
+        torrent: &StoredTorrent,
+        torrent_file: &[u8],
+        only_files: Option<Vec<usize>>,
+    ) -> anyhow::Result<()> {
+        self.db.insert(torrent, torrent_file)?;
+        if only_files.is_none() {
+            return Ok(());
+        }
+        let settings = TorrentSettings {
+            only_files,
+            ..Default::default()
+        };
+        if let Err(error) = self.db.set_settings(&torrent.info_hash, &settings) {
+            self.db.delete(&torrent.info_hash)?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     /// Where a new torrent downloads to. librqbit only gives a torrent with several files a folder of
     /// its own inside the default one, so this moves it to the one the user chose.
     async fn folder_for(&self, torrent_file: &[u8]) -> anyhow::Result<PathBuf> {
-        let options = AddTorrentOptions {
-            list_only: true,
-            ..Default::default()
-        };
-        let torrent = AddTorrent::from_bytes(torrent_file.to_vec());
-        let AddTorrentResponse::ListOnly(found) =
-            self.session.add_torrent(torrent, Some(options)).await?
-        else {
-            unreachable!("list_only is set");
-        };
+        let found = inspect(&self.session, torrent_file).await?;
         let Some(chosen) = self.db.app_settings()?.download_folder else {
             return Ok(found.output_folder);
         };
@@ -400,11 +483,10 @@ impl AppState {
                 ),
                 None => (
                     FileKind::from_file_name(Path::new(&stored.name)),
-                    Err(self
-                        .restore_errors
-                        .get(&stored.info_hash)
-                        .cloned()
-                        .unwrap_or_else(|| "this torrent is not loaded".to_owned())),
+                    Err(self.unloaded().get(&stored.info_hash).map_or_else(
+                        || "this torrent is not loaded".to_owned(),
+                        |unloaded| unloaded.reason.clone(),
+                    )),
                 ),
             };
             views.push(TorrentView::new(stored, kind, stats, &settings, slot));
@@ -437,11 +519,16 @@ impl AppState {
 
     /// Applies the schedule and the queue to every torrent, and tells what to do about the end of
     /// the downloads. It has to be called every second.
-    pub async fn tick(&self, slot: Slot, now: Instant) -> anyhow::Result<Step> {
+    pub async fn tick(&self, slot: Slot, now: Instant) -> anyhow::Result<Tick> {
         let _changing = self.changing.lock().await;
         let settings = self.db.app_settings()?;
-        let torrents = self.arrange(&settings, slot, now).await?;
-        Ok(self.batch().update(torrents, settings.after_downloads, now))
+        let arranged = self.arrange(&settings, slot, now).await?;
+        let mut batch = self.batch();
+        let step = batch.update(arranged.progresses, settings.after_downloads, now);
+        Ok(Tick {
+            step,
+            keep_awake: arranged.downloading || batch.seconds_left(now).is_some(),
+        })
     }
 
     /// Pauses and resumes torrents until they are as the user, the schedule and the queue want
@@ -451,10 +538,14 @@ impl AppState {
         settings: &AppSettings,
         slot: Slot,
         now: Instant,
-    ) -> anyhow::Result<Vec<(String, Progress)>> {
+    ) -> anyhow::Result<Arranged> {
         let mut torrents = Vec::new();
         for stored in self.db.list()? {
-            if let Some(handle) = self.handle(&stored.info_hash)? {
+            let handle = self.follow_folder(&stored).await.unwrap_or_else(|error| {
+                self.report(error.context(format!("looking for the folder of {}", stored.name)));
+                None
+            });
+            if let Some(handle) = handle {
                 let stats = handle.stats();
                 let allowed = !stored.paused && settings.allows(slot, stats.finished);
                 torrents.push((stored, handle, stats, allowed));
@@ -468,14 +559,61 @@ impl AppState {
         let chosen = self.queue().choose(downloads, settings.max_downloads, now);
 
         let mut progresses = Vec::new();
+        let mut downloading = false;
         for (stored, handle, stats, allowed) in torrents {
             let runs = allowed && (stats.finished || chosen.contains(&stored.info_hash));
             if let Err(error) = self.reconcile(&handle, &stats, runs).await {
                 self.report(error.context(format!("pausing or resuming {}", stored.name)));
             }
-            progresses.push((stored.info_hash, progress(&stats, stored.paused)));
+            let progress = progress(&stats, stored.paused);
+            downloading |= allowed && matches!(progress, Progress::Checking | Progress::Unfinished);
+            progresses.push((stored.info_hash, progress));
         }
-        Ok(progresses)
+        Ok(Arranged {
+            progresses,
+            downloading,
+        })
+    }
+
+    /// Unloads a torrent when its folder is no longer there, because its open files are of no use
+    /// when the disk is connected again, and loads it when the folder is back. Returns the torrent if
+    /// it is loaded.
+    async fn follow_folder(
+        &self,
+        stored: &StoredTorrent,
+    ) -> anyhow::Result<Option<Arc<ManagedTorrent>>> {
+        let info_hash = &stored.info_hash;
+        let Some(handle) = self.handle(info_hash)? else {
+            let folder = self
+                .unloaded()
+                .get(info_hash)
+                .and_then(|unloaded| unloaded.missing_folder.clone());
+            // The list shows the reason if it fails.
+            if folder.is_some_and(|folder| folder.is_dir())
+                && self.load(info_hash, stored.paused).await.is_ok()
+            {
+                return self.handle(info_hash);
+            }
+            return Ok(None);
+        };
+        let folder = chosen_folder(&handle)?;
+        if folder.is_dir() {
+            return Ok(Some(handle));
+        }
+        self.session.delete(handle.id().into(), false).await?;
+        let missing = Unloaded::from(&MissingFolder(folder).into());
+        self.unloaded().insert(info_hash.clone(), missing);
+        Ok(None)
+    }
+
+    /// Adds a torrent of the list to the session, or keeps the reason why it could not.
+    async fn load(&self, info_hash: &str, paused: bool) -> anyhow::Result<()> {
+        let loaded = load(&self.session, &self.db, info_hash, paused).await;
+        match &loaded {
+            Ok(()) => self.unloaded().remove(info_hash),
+            Err(error) => self.unloaded().insert(info_hash.to_owned(), error.into()),
+        };
+        loaded
     }
 
     /// Pauses or resumes a torrent if it is not as it should be. One that is being checked is left
@@ -530,6 +668,14 @@ impl AppState {
         *self.failure() = Some(to_message(error));
     }
 
+    fn unloaded(&self) -> MutexGuard<'_, HashMap<String, Unloaded>> {
+        self.unloaded.lock().expect("unloaded mutex poisoned")
+    }
+
+    fn opened_link(&self) -> MutexGuard<'_, Option<String>> {
+        self.opened_link.lock().expect("link mutex poisoned")
+    }
+
     fn queue(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().expect("queue mutex poisoned")
     }
@@ -553,18 +699,37 @@ impl AppState {
             self.session.delete(handle.id().into(), false).await?;
         }
         self.db.delete(info_hash)?;
+        self.unloaded().remove(info_hash);
 
         if let Some(handle) = handle.filter(|_| delete_files) {
-            // librqbit would also delete the folder the user chose, if nothing else is in it.
-            let failures =
-                self::delete_files(&downloaded_files(&handle)?, &chosen_folder(&handle)?);
+            let failures = self
+                .discard_files(&handle)
+                .context("the torrent was removed, but its files were not")?;
             ensure!(
                 failures.is_empty(),
-                "the torrent was removed, but these files could not be deleted: {}",
+                "the torrent was removed, but these files could not be moved to the Trash: {}",
                 failures.join(", ")
             );
         }
         Ok(())
+    }
+
+    /// Returns what went wrong.
+    fn discard_files(&self, handle: &ManagedTorrent) -> anyhow::Result<Vec<String>> {
+        // librqbit would also delete the folder the user chose, if nothing else is in it.
+        let root = chosen_folder(handle)?;
+        let found = discard::find(&root, &downloaded_files(handle, &root)?)?;
+        let mut failures: Vec<_> = found
+            .unexpected
+            .iter()
+            .map(|path| format!("{}: it is a folder", path.display()))
+            .collect();
+        for path in found.entries {
+            if let Err(error) = (self.discard)(&path) {
+                failures.push(format!("{}: {error:#}", path.display()));
+            }
+        }
+        Ok(failures)
     }
 
     /// The first file or folder of the torrent inside the folder it downloads to.
@@ -630,7 +795,7 @@ impl AppState {
             self.session
                 .delete(handle.id().into(), delete_files)
                 .await?;
-            load(&self.session, &self.db, info_hash, paused).await
+            self.load(info_hash, paused).await
         }
     }
 
@@ -646,6 +811,19 @@ impl AppState {
     }
 }
 
+/// Reads a torrent file without adding the torrent.
+async fn inspect(session: &Arc<Session>, torrent_file: &[u8]) -> anyhow::Result<ListOnlyResponse> {
+    let options = AddTorrentOptions {
+        list_only: true,
+        ..Default::default()
+    };
+    let torrent = AddTorrent::from_bytes(torrent_file.to_vec());
+    match session.add_torrent(torrent, Some(options)).await? {
+        AddTorrentResponse::ListOnly(found) => Ok(found),
+        _ => unreachable!("list_only is set"),
+    }
+}
+
 async fn load(
     session: &Arc<Session>,
     db: &Db,
@@ -654,10 +832,18 @@ async fn load(
 ) -> anyhow::Result<()> {
     let torrent_file = db.torrent_file(info_hash)?;
     let settings = db.settings(info_hash)?;
+    let folder = db.folder(info_hash)?;
+    if let Some(folder) = &folder {
+        let found = inspect(session, &torrent_file).await?;
+        let file_count = found.info.iter_file_lengths().count();
+        let chosen = chosen_for(Path::new(folder), file_count)?;
+        // librqbit would make the folder again, in the disk of the system.
+        ensure!(chosen.is_dir(), MissingFolder(chosen));
+    }
     let options = AddTorrentOptions {
         overwrite: true,
         paused,
-        output_folder: db.folder(info_hash)?,
+        output_folder: folder,
         ratelimits: settings.limits(),
         only_files: settings.only_files,
         ..Default::default()
@@ -857,6 +1043,16 @@ pub(crate) mod tests {
         );
     }
 
+    /// Stands in for the Trash, so that the tests do not fill the one of the user.
+    fn delete(path: &Path) -> anyhow::Result<()> {
+        if path.is_dir() {
+            std::fs::remove_dir_all(path)?;
+        } else {
+            std::fs::remove_file(path)?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn offline_state(download_dir: &Path) -> AppState {
         let session = Session::new_with_opts(
             download_dir.to_owned(),
@@ -872,7 +1068,9 @@ pub(crate) mod tests {
             session,
             default_folder: download_dir.to_owned(),
             db: Db::open(Path::new(":memory:")).unwrap(),
-            restore_errors: HashMap::new(),
+            unloaded: Mutex::default(),
+            discard: delete,
+            opened_link: Mutex::default(),
             changing: async_runtime::Mutex::default(),
             queue: Mutex::default(),
             batch: Mutex::default(),
@@ -1096,44 +1294,54 @@ pub(crate) mod tests {
         });
     }
 
+    /// Shares the files of `show`. Returns the session that does it and a magnet link that leads to it.
+    async fn share(show: &Show) -> (Arc<Session>, String) {
+        let seeder = Session::new_with_opts(
+            show.dir.clone(),
+            SessionOptions {
+                dht: None,
+                disable_local_service_discovery: true,
+                listen: Some(ListenerOptions {
+                    listen_addr: (Ipv4Addr::LOCALHOST, 0).into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        load(&seeder, &show.state.db, &show.info_hash, false)
+            .await
+            .unwrap();
+        let port = seeder.listen_addr().unwrap().port();
+        let mut peers = b"d8:intervali60e5:peers6:".to_vec();
+        peers.extend(Ipv4Addr::LOCALHOST.octets());
+        peers.extend(port.to_be_bytes());
+        peers.push(b'e');
+        let tracker = serve("200 OK", peers);
+        let magnet = format!("magnet:?xt=urn:btih:{}&tr={tracker}/", show.info_hash);
+        (seeder, magnet)
+    }
+
+    async fn wait_until_completed(handle: &Arc<ManagedTorrent>) {
+        let done = handle.wait_until_completed();
+        tokio::time::timeout(Duration::from_secs(30), done)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
     #[test]
     fn downloads_a_magnet_link_and_can_load_it_again() {
         tauri::async_runtime::block_on(async {
             let show = Show::new("magnet").await;
-            let seeder = Session::new_with_opts(
-                show.dir.clone(),
-                SessionOptions {
-                    dht: None,
-                    disable_local_service_discovery: true,
-                    listen: Some(ListenerOptions {
-                        listen_addr: (Ipv4Addr::LOCALHOST, 0).into(),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-            load(&seeder, &show.state.db, &show.info_hash, false)
-                .await
-                .unwrap();
-            let port = seeder.listen_addr().unwrap().port();
-            let mut peers = b"d8:intervali60e5:peers6:".to_vec();
-            peers.extend(Ipv4Addr::LOCALHOST.octets());
-            peers.extend(port.to_be_bytes());
-            peers.push(b'e');
-            let tracker = serve("200 OK", peers);
+            let (_seeder, magnet) = share(&show).await;
             let state = offline_state(&show.dir.join("received")).await;
 
-            let magnet = format!("magnet:?xt=urn:btih:{}&tr={tracker}/", show.info_hash);
             state.add_link(&magnet).await.unwrap();
 
             let handle = state.loaded_handle(&show.info_hash).unwrap();
-            let done = handle.wait_until_completed();
-            tokio::time::timeout(Duration::from_secs(30), done)
-                .await
-                .unwrap()
-                .unwrap();
+            wait_until_completed(&handle).await;
             assert_eq!(state.db.list().unwrap()[0].name, "show");
             let received = std::fs::read(show.dir.join("received/show/2.mkv")).unwrap();
             assert_eq!(received, vec![2; 2 * PIECE as usize]);
@@ -1146,6 +1354,99 @@ pub(crate) mod tests {
             load(&state.session, &state.db, &show.info_hash, false)
                 .await
                 .unwrap();
+        });
+    }
+
+    #[test]
+    fn downloads_only_the_files_a_magnet_link_asks_for() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("magnet-files").await;
+            let (_seeder, magnet) = share(&show).await;
+            let files = show.state.options(&show.info_hash).unwrap().files;
+            let smallest = files.iter().min_by_key(|file| file.bytes).unwrap().id;
+            let state = offline_state(&show.dir.join("received")).await;
+
+            state
+                .add_link(&format!("{magnet}&so={smallest}"))
+                .await
+                .unwrap();
+
+            let handle = state.loaded_handle(&show.info_hash).unwrap();
+            wait_until_completed(&handle).await;
+            let view = state.list(Slot::now()).unwrap().remove(0);
+            assert_eq!(view.total_bytes, u64::from(PIECE));
+            let settings = state.options(&show.info_hash).unwrap().settings;
+            assert_eq!(settings.only_files, Some(vec![smallest]));
+        });
+    }
+
+    // Windows does not let a folder be renamed while its files are open.
+    #[cfg(unix)]
+    #[test]
+    fn loads_a_torrent_again_when_its_disk_is_back() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("disk").await;
+            let state = offline_state(&show.dir).await;
+            let (disk, unplugged) = (show.dir.join("disk"), show.dir.join("unplugged"));
+            std::fs::create_dir(&disk).unwrap();
+            state.set_download_folder(disk.clone()).unwrap();
+            std::fs::rename(show.dir.join("show"), disk.join("show")).unwrap();
+            state
+                .add(show.torrent_path.to_str().unwrap())
+                .await
+                .unwrap();
+            let view = || state.list(Slot::now()).unwrap().remove(0);
+            let wait = async || {
+                let handle = state.loaded_handle(&show.info_hash).unwrap();
+                handle.wait_until_initialized().await.unwrap();
+            };
+            wait().await;
+            assert_eq!(view().state, TorrentState::Seeding);
+
+            std::fs::rename(&disk, &unplugged).unwrap();
+            for _ in 0..2 {
+                tick(&state).await;
+                assert_eq!(view().state, TorrentState::Error);
+                let error = view().error.unwrap();
+                assert!(error.contains(disk.to_str().unwrap()), "{error}");
+            }
+            // As when the app is opened without the disk.
+            assert!(state.load(&show.info_hash, false).await.is_err());
+            assert!(!disk.exists());
+
+            std::fs::rename(&unplugged, &disk).unwrap();
+            tick(&state).await;
+            wait().await;
+            assert_eq!(view().state, TorrentState::Seeding);
+            assert_eq!(
+                state.automation_status(Instant::now()).unwrap().failure,
+                None
+            );
+        });
+    }
+
+    #[test]
+    fn keeps_the_computer_awake_only_while_something_downloads() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("awake").await;
+            let state = &show.state;
+            let keep_awake = async || {
+                let tick = state.tick(Slot::now(), Instant::now()).await.unwrap();
+                tick.keep_awake
+            };
+            assert!(!keep_awake().await);
+
+            let movie = show.add_unfinished("movie.mkv", 3).await;
+            assert!(keep_awake().await);
+
+            state
+                .set_app_settings(&schedule(SlotMode::Seeding))
+                .unwrap();
+            assert!(!keep_awake().await);
+
+            state.set_app_settings(&AppSettings::default()).unwrap();
+            state.set_paused(&movie, true, Slot::now()).await.unwrap();
+            assert!(!keep_awake().await);
         });
     }
 
@@ -1182,7 +1483,8 @@ pub(crate) mod tests {
     }
 
     async fn tick(state: &AppState) -> Step {
-        state.tick(Slot::now(), Instant::now()).await.unwrap()
+        let tick = state.tick(Slot::now(), Instant::now()).await.unwrap();
+        tick.step
     }
 
     #[test]
@@ -1299,7 +1601,14 @@ pub(crate) mod tests {
 
             std::fs::write(&missing, content).unwrap();
             recheck(2 * PIECE).await;
-            assert_eq!(tick(state).await, Step::CountdownStarted);
+            let tick_now = state.tick(Slot::now(), Instant::now()).await.unwrap();
+            assert_eq!(
+                tick_now,
+                Tick {
+                    step: Step::CountdownStarted,
+                    keep_awake: true,
+                }
+            );
             assert_eq!(seconds_left(), Some(60));
 
             state.cancel_countdown();
@@ -1544,19 +1853,18 @@ pub(crate) mod tests {
     fn lists_and_removes_a_torrent_that_could_not_be_restored() {
         tauri::async_runtime::block_on(async {
             let info_hash = "a".repeat(40);
-            let mut state = offline_state(&std::env::temp_dir()).await;
+            let state = offline_state(&std::env::temp_dir()).await;
             let torrent = StoredTorrent {
                 info_hash: info_hash.clone(),
                 ..stored()
             };
             state.db.insert(&torrent, b"broken").unwrap();
-            state
-                .restore_errors
-                .insert(info_hash.clone(), "could not be loaded".to_owned());
+            let reason = to_message(state.load(&info_hash, false).await.unwrap_err());
+            tick(&state).await;
 
             let view = state.list(Slot::now()).unwrap().remove(0);
             assert_eq!(view.state, TorrentState::Error);
-            assert_eq!(view.error.as_deref(), Some("could not be loaded"));
+            assert_eq!(view.error, Some(reason));
             assert!(state
                 .set_paused(&info_hash, true, Slot::now())
                 .await
