@@ -44,10 +44,10 @@ function ScheduleGrid({ brush, schedule, onChange }: Props) {
   return (
     <fieldset>
       <legend className="sr-only">Weekly schedule</legend>
-      <div className="grid grid-cols-[1.75rem_2.5rem_repeat(7,minmax(0,1fr))] gap-px select-none">
+      <div className="grid grid-cols-[1.75rem_2.5rem_repeat(7,minmax(0,1fr))] gap-0.5 select-none">
         <button
           type="button"
-          className={`${HEADER} col-span-2`}
+          className="col-span-2 my-0.5 mr-1 justify-center rounded-md border-neutral-500/40 px-0 py-0.5 text-xs hover:border-accent"
           onClick={() => paint(() => true)}
           aria-label="The whole week"
           title="The whole week"
@@ -68,6 +68,9 @@ function ScheduleGrid({ brush, schedule, onChange }: Props) {
         ))}
         {HALVES.map(({ half, hint, firstHour }) => (
           <Fragment key={half}>
+            {half === "PM" && (
+              <div className="col-span-full my-1 h-px bg-ink/40" />
+            )}
             <button
               type="button"
               className={`${HEADER} row-span-12`}
@@ -100,7 +103,7 @@ function ScheduleGrid({ brush, schedule, onChange }: Props) {
                       <button
                         key={day}
                         type="button"
-                        className={`h-2.75 scroll-mb-28 rounded-none p-0 shadow-none ${MODE_COLORS[mode]}`}
+                        className={`h-2.75 scroll-mb-28 rounded-[3px] p-0 shadow-none ${MODE_COLORS[mode]}`}
                         onClick={() => paintSlot(day, hour)}
                         onPointerDown={() => paintSlot(day, hour)}
                         onPointerEnter={(event) => {
