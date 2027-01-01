@@ -9,6 +9,7 @@ main.tsx                    App, or ui/Installer.tsx when it runs from the disk 
 App.tsx                     state, errors, and what each action does
 ├── ui/Splash.tsx           loading animation
 ├── components/Header.tsx
+├── ui/AddForm.tsx          a link to paste, and the button that adds it or opens the file dialog
 ├── ui/TorrentList.tsx      one Row per torrent
 │   ├── components/SortableList.tsx  dragging a row to another place
 │   └── components/Row.tsx

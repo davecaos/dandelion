@@ -25,6 +25,72 @@ test("adds the chosen torrents and reports the ones that fail", async ({
   await expect(alert).toBeHidden();
 });
 
+test("adds a pasted link with the button, which does not open the file dialog", async ({
+  page,
+}) => {
+  await openApp(page, { linkMs: 5000 });
+  const input = page.getByRole("textbox", { name: "Magnet or torrent link" });
+  const form = page.locator("form");
+  const border = () =>
+    form.evaluate((element) => getComputedStyle(element).borderColor);
+  const empty = await border();
+
+  await input.fill(" magnet:?xt=good ");
+  expect(await border()).not.toBe(empty);
+  const outer = (await form.boundingBox())!;
+  const button = page.getByRole("button", { name: "Add link" });
+  for (const inner of [input, button]) {
+    const box = (await inner.boundingBox())!;
+    expect(box.x).toBeGreaterThan(outer.x);
+    expect(box.x + box.width).toBeLessThan(outer.x + outer.width);
+  }
+  await button.click();
+  await expect(button).toBeDisabled();
+  await input.press("Enter");
+  await page.clock.fastForward(5000);
+
+  await expect(page.getByRole("listitem")).toHaveText(/good/);
+  await expect(input).toHaveValue("");
+  expect(await border()).toBe(empty);
+  await expect(page.getByRole("button", { name: "Add torrent" })).toBeEnabled();
+  expect(await calls(page)).toEqual([["add_link", { link: "magnet:?xt=good" }]]);
+});
+
+test("keeps a link that could not be added, to try it again", async ({
+  page,
+}) => {
+  await openApp(page);
+  const input = page.getByRole("textbox", { name: "Magnet or torrent link" });
+
+  await input.press("Enter");
+  expect(await calls(page)).toEqual([]);
+  await input.fill("magnet:?xt=bad");
+  await input.press("Enter");
+
+  await expect(page.getByRole("alert")).toContainText("nobody sent this torrent");
+  await expect(input).toHaveValue("magnet:?xt=bad");
+  await expect(page.getByRole("button", { name: "Add link" })).toBeEnabled();
+  expect(await calls(page)).toEqual([["add_link", { link: "magnet:?xt=bad" }]]);
+});
+
+test("shows the button to add torrents to the left of the preferences", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 600, height: 400 });
+  await openApp(page, {
+    automation: { afterDownloads: "sleep", secondsLeft: null, failure: null },
+  });
+  const boxOf = async (name: string) =>
+    (await page.getByRole("button", { name }).boundingBox())!;
+  const add = await boxOf("Add torrent");
+  const preferences = await boxOf("Preferences");
+  const input = (await page.getByRole("textbox").boundingBox())!;
+
+  expect(input.width).toBeGreaterThan(200);
+  expect(input.x + input.width).toBeLessThan(add.x);
+  expect(add.x + add.width).toBeLessThan(preferences.x);
+});
+
 test("pauses and resumes a torrent without opening its folder", async ({
   page,
 }) => {

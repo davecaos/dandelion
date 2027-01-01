@@ -107,6 +107,11 @@ export function addTorrent(path: string): Promise<void> {
   return invoke("add_torrent", { path });
 }
 
+/** Takes a magnet link, an info hash or the address of a .torrent file. */
+export function addLink(link: string): Promise<void> {
+  return invoke("add_link", { link });
+}
+
 export function pauseTorrent(infoHash: string): Promise<void> {
   return invoke("pause_torrent", { infoHash });
 }

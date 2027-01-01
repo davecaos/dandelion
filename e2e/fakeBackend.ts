@@ -25,6 +25,8 @@ export interface Backend {
   torrents: Torrent[];
   /** The files the user picks in the system dialog. */
   picked: string[];
+  /** How long it takes to find the torrent of a link. */
+  linkMs: number;
   options: TorrentOptions;
   settings: AppSettings;
   automation: AutomationStatus;
@@ -60,6 +62,7 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
       installMs,
       torrents,
       picked,
+      linkMs,
       options,
       settings,
       automation,
@@ -93,6 +96,13 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
         add_torrent: ({ path }) => {
           if (path !== "/tmp/good.torrent") {
             throw "not a torrent file";
+          }
+          torrents.push(added);
+        },
+        add_link: async ({ link }) => {
+          await new Promise((resolve) => setTimeout(resolve, linkMs));
+          if (link !== "magnet:?xt=good") {
+            throw "nobody sent this torrent";
           }
           torrents.push(added);
         },
@@ -155,6 +165,7 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
       installMs: 0,
       torrents: [],
       picked: [],
+      linkMs: 0,
       options: {
         settings: { downloadLimit: null, uploadLimit: null, onlyFiles: null },
         files: [],

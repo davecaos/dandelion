@@ -30,6 +30,8 @@ diesel_migrations = "2.4.0"
 # Only here to build SQLite into the app. Diesel would use the one of the system.
 libsqlite3-sys = { version = "0.40", features = ["bundled"] }
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+reqwest = { version = "0.13", default-features = false, features = ["default-tls"] }
+tokio = { version = "1", features = ["time"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Security", "Win32_System_Power", "Win32_System_Threading"] }

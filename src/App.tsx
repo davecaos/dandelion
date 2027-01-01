@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import {
   FileArrowDownIcon,
   GearSixIcon,
-  PlusIcon,
   WarningCircleIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  addLink,
   addTorrent,
   appSettings,
   automationStatus,
@@ -31,6 +31,7 @@ import type {
 import Dialog from "./components/Dialog";
 import Header from "./components/Header";
 import { AFTER_DOWNLOADS_LABELS } from "./ui/afterDownloads";
+import AddForm from "./ui/AddForm";
 import Countdown from "./ui/Countdown";
 import PreferencesForm from "./ui/PreferencesForm";
 import RemoveForm from "./ui/RemoveForm";
@@ -103,14 +104,18 @@ function App() {
     }
   }
 
+  /** Tells whether the action worked. */
   async function run(action: () => Promise<void>) {
+    let worked = true;
     setError(null);
     try {
       await action();
     } catch (cause) {
+      worked = false;
       setError(String(cause));
     }
     await refresh();
+    return worked;
   }
 
   function move(torrent: Torrent, index: number) {
@@ -138,7 +143,7 @@ function App() {
         icon={<img src={dandelionIcon} alt="" width={40} height={40} />}
         title="Dandelion"
         actions={
-          <div className="flex min-w-0 items-center gap-2 pl-4">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2 gap-y-1 pl-4">
             {automation !== null && automation.afterDownloads !== "nothing" && (
               <p className="mr-2 text-right text-sm opacity-70">
                 When downloads finish:{" "}
@@ -147,22 +152,20 @@ function App() {
                 </span>
               </p>
             )}
-            <button
-              className="p-2"
-              onClick={() => run(openPreferences)}
-              title="Preferences"
-              aria-label="Preferences"
-            >
-              <GearSixIcon size={20} weight="bold" />
-            </button>
-            <button
-              className="p-2"
-              onClick={() => run(chooseTorrents)}
-              title="Add torrent"
-              aria-label="Add torrent"
-            >
-              <PlusIcon size={20} weight="bold" />
-            </button>
+            <div className="flex max-w-lg min-w-0 flex-1 basis-72 items-center gap-2">
+              <AddForm
+                onChooseFiles={() => run(chooseTorrents)}
+                onAddLink={(link) => run(() => addLink(link))}
+              />
+              <button
+                className="p-2"
+                onClick={() => run(openPreferences)}
+                title="Preferences"
+                aria-label="Preferences"
+              >
+                <GearSixIcon size={20} weight="bold" />
+              </button>
+            </div>
           </div>
         }
       />
@@ -187,7 +190,8 @@ function App() {
           <div className="mt-16 text-center opacity-70">
             <FileArrowDownIcon className="mx-auto" size={48} />
             <p className="mt-4">
-              No torrents yet. Add a .torrent file to start downloading.
+              No torrents yet. Add a .torrent file or paste a link to start
+              downloading.
             </p>
           </div>
         ) : (
