@@ -237,13 +237,20 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
   );
 }
 
-/** Opens the app with a stand-in for the Rust side, and skips the loading animation. */
-export async function openApp(page: Page, backend: Partial<Backend> = {}) {
+/** Opens the app with a stand-in for the Rust side, up to when the loading animation fades out. */
+export async function openFading(page: Page, backend: Partial<Backend> = {}) {
   await fakeRust(page, backend);
   await page.clock.install();
   await page.goto("/");
   await page.getByRole("status", { name: "Loading" }).locator("svg").waitFor();
   await page.clock.fastForward(3000);
+}
+
+/** Opens the app with a stand-in for the Rust side, and skips the loading animation. */
+export async function openApp(page: Page, backend: Partial<Backend> = {}) {
+  await openFading(page, backend);
+  const loading = page.getByRole("status", { name: "Loading" });
+  await loading.waitFor({ state: "hidden" });
 }
 
 /** Opens the app as if it were still in the disk image. */

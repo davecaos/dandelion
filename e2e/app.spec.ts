@@ -5,6 +5,7 @@ import {
   calls,
   firstRun,
   openApp,
+  openFading,
   openInstaller,
   openLink,
   torrent,
@@ -17,6 +18,40 @@ test("shows an empty list after the loading animation", async ({ page }) => {
   await expect(page.getByRole("status", { name: "Loading" })).toBeHidden();
   await expect(page.getByRole("heading", { name: "Dandelion" })).toBeVisible();
   await expect(page.getByText("No torrents yet.")).toBeVisible();
+});
+
+test("fades out the dandelion, and then its background to show the app", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    document.addEventListener("animationstart", ({ target }) =>
+      (target as Element).getAnimations().forEach((fade) => fade.pause()),
+    ),
+  );
+  const finishFade = async () => {
+    const fade = page.locator(".animate-fade-out");
+    await expect(fade).toHaveCount(1);
+    await expect
+      .poll(() => fade.evaluate((it) => it.getAnimations()[0].playState))
+      .toBe("paused");
+    await fade.evaluate((it) => it.getAnimations()[0].finish());
+  };
+  const loading = page.getByRole("status", { name: "Loading" });
+  const title = page.getByRole("heading", { name: "Dandelion" });
+  const dialog = page.getByRole("dialog", { name: "Download folder" });
+
+  await openFading(page, { settings: firstRun() });
+  await expect(loading.locator(".animate-fade-out svg")).toBeVisible();
+  await expect(title).toBeHidden();
+
+  await finishFade();
+  await expect(title).toBeVisible();
+  await expect(loading).toBeHidden();
+  await expect(dialog).toBeHidden();
+
+  await finishFade();
+  await expect(dialog).toBeVisible();
+  await expect(page.locator(".animate-fade-out")).toHaveCount(0);
 });
 
 test("asks for the download folder the first time, with the keyboard too", async ({

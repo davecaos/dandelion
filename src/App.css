@@ -20,7 +20,14 @@
   --color-dusk: #5b3f9e;
   --color-dawn: #ff8f6b;
 
+  --animate-fade-out: fade-out 500ms ease-in-out forwards;
   --animate-seed-burst: seed-burst cubic-bezier(0.1, 0.7, 0.3, 1) forwards;
+
+  @keyframes fade-out {
+    100% {
+      opacity: 0;
+    }
+  }
 
   @keyframes seed-burst {
     55% {

@@ -51,7 +51,8 @@ import dandelionIcon from "./assets/dandelion.svg";
 import "./App.css";
 
 const REFRESH_INTERVAL_MS = 1000;
-const SPLASH_MIN_MS = 3000;
+/** When the dandelion has lost its seeds. The animation ends while it fades out. */
+const SPLASH_MIN_MS = 2500;
 
 function fileName(path: string) {
   return path.split(/[\\/]/).pop();
@@ -61,7 +62,10 @@ function App() {
   const [torrents, setTorrents] = useState<Torrent[]>([]);
   const [automation, setAutomation] = useState<AutomationStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [ready, setReady] = useState(false);
+  /** The dandelion fades out first, and then its background, which shows the app. */
+  const [splash, setSplash] = useState<
+    "playing" | "fading" | "background" | "gone"
+  >("playing");
   const [editing, setEditing] = useState<{
     torrent: Torrent;
     options: TorrentOptions;
@@ -110,7 +114,7 @@ function App() {
       setTimeout(resolve, SPLASH_MIN_MS),
     );
     Promise.all([refresh(), suggestFolder(), splashTime]).then(() =>
-      setReady(true),
+      setSplash("fading"),
     );
     const timer = setInterval(refresh, REFRESH_INTERVAL_MS);
     return () => clearInterval(timer);
@@ -211,8 +215,13 @@ function App() {
     setPreferences(await appSettings());
   }
 
-  if (!ready) {
-    return <Splash />;
+  if (splash === "playing" || splash === "fading") {
+    return (
+      <Splash
+        fading={splash === "fading"}
+        onFaded={() => setSplash("background")}
+      />
+    );
   }
 
   return (
@@ -288,7 +297,13 @@ function App() {
           />
         )}
       </main>
-      {suggestedFolder !== null && (
+      {splash === "background" && (
+        <div
+          className="pointer-events-none fixed inset-0 animate-fade-out bg-linear-to-b/srgb from-dusk to-dawn"
+          onAnimationEnd={() => setSplash("gone")}
+        />
+      )}
+      {splash === "gone" && suggestedFolder !== null && (
         <Dialog
           title="Download folder"
           subtitle="Where do you want to save your torrents?"
