@@ -77,7 +77,7 @@ cd src-tauri && cargo test      # Rust tests, and the commands the UI calls
 
 The UI tests need Node.js 22.22.2 or newer 22.x, or 24.15 or newer. The Playwright tests replace the Rust side with a fake one, so they download nothing.
 
-GitHub Actions runs all of them on every pull request, and builds the app on macOS, Windows and Linux.
+GitHub Actions runs all of them when a release is published, and builds the app on macOS, Windows and Linux. It does not run on pull requests or on pushes to `main`, so run them yourself before you merge.
 
 ## Build
 
