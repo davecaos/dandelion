@@ -164,13 +164,17 @@ test("keeps a link that could not be added, to try it again", async ({
 
   await input.press("Enter");
   expect(await calls(page)).toEqual([]);
-  await input.fill("magnet:?xt=bad");
+  await input.fill("https://example.com/a.torrent");
   await input.press("Enter");
 
-  await expect(page.getByRole("alert")).toContainText("nobody sent this torrent");
-  await expect(input).toHaveValue("magnet:?xt=bad");
+  await expect(page.getByRole("alert")).toContainText(
+    "there is no torrent file at this address",
+  );
+  await expect(input).toHaveValue("https://example.com/a.torrent");
   await expect(page.getByRole("button", { name: "Add link" })).toBeEnabled();
-  expect(await calls(page)).toEqual([["add_link", { link: "magnet:?xt=bad" }]]);
+  expect(await calls(page)).toEqual([
+    ["add_link", { link: "https://example.com/a.torrent" }],
+  ]);
 });
 
 test("shows a link that was clicked in another app, and adds it only when asked", async ({
@@ -264,6 +268,199 @@ for (const { choice, deleteFiles } of [
     ]);
   });
 }
+
+for (const [state, totalBytes] of [
+  ["searching", null],
+  ["asking", 4096],
+] as const) {
+  test(`does not offer to remove the files of a torrent that is ${state}`, async ({
+    page,
+  }) => {
+    await openApp(page, {
+      torrents: [torrent("one", { state, totalBytes, error: "a reason" })],
+    });
+    const dialog = page.getByRole("dialog", { name: "Remove torrent" });
+
+    await page.getByRole("button", { name: "Remove" }).click();
+    await expect(dialog.getByRole("button")).toHaveText(["Cancel", "Remove"]);
+    await dialog.getByRole("button", { name: "Remove" }).click();
+
+    await expect(page.getByText("No torrents yet.")).toBeVisible();
+    expect(await calls(page)).toEqual([
+      ["remove_torrent", { infoHash: "one", deleteFiles: false }],
+    ]);
+  });
+}
+
+const ASKING = torrent("one", {
+  state: "asking",
+  error: "movie.mkv is already in /Users/ada/Downloads",
+});
+
+test("asks at once about the files of an added torrent that are already there", async ({
+  page,
+}) => {
+  await openApp(page, {
+    torrents: [torrent("other", { state: "asking", error: "a reason" })],
+    picked: ["/tmp/good.torrent"],
+    added: ASKING,
+  });
+  const dialog = page.getByRole("dialog", { name: "Files already there" });
+
+  await page.getByRole("button", { name: "Add torrent" }).click();
+  await expect(dialog).toContainText(ASKING.error!);
+  await dialog.getByRole("button", { name: "Reuse" }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Downloading", { exact: true })).toBeVisible();
+  expect((await calls(page)).slice(1)).toEqual([
+    ["add_torrent", { path: "/tmp/good.torrent" }],
+    ["reuse_files", { infoHash: "one" }],
+  ]);
+});
+
+test("asks at once about the files of an added link that are already there", async ({
+  page,
+}) => {
+  await openApp(page, { added: ASKING });
+  const input = page.getByRole("textbox", { name: "Magnet or torrent link" });
+
+  await input.fill("https://example.com/good.torrent");
+  await input.press("Enter");
+
+  const dialog = page.getByRole("dialog", { name: "Files already there" });
+  await expect(dialog).toContainText(ASKING.error!);
+});
+
+test("does not change the torrent it asks about when another one is added", async ({
+  page,
+}) => {
+  await openApp(page, {
+    torrents: [ASKING],
+    linkMs: 5000,
+    added: torrent("two", { state: "asking", error: "another reason" }),
+  });
+  const input = page.getByRole("textbox", { name: "Magnet or torrent link" });
+  const dialog = page.getByRole("dialog", { name: "Files already there" });
+  await input.fill("https://example.com/good.torrent");
+  await input.press("Enter");
+
+  await page.getByText("Waiting for your answer").click();
+  await page.clock.runFor(5000);
+  await expect(page.locator("li")).toHaveCount(2);
+  await expect(dialog).toContainText(ASKING.error!);
+  await dialog.getByRole("button", { name: "Reuse" }).click();
+
+  await expect.poll(() => calls(page)).toHaveLength(2);
+  expect((await calls(page))[1]).toEqual(["reuse_files", { infoHash: "one" }]);
+});
+
+for (const answer of ["Reuse", "Change folder", "Remove torrent"]) {
+  test(`keeps the failure of another torrent after choosing "${answer}"`, async ({
+    page,
+  }) => {
+    await openApp(page, {
+      picked: ["/tmp/bad.torrent", "/tmp/good.torrent"],
+      pickedFolder: "/Users/ada/New",
+      added: ASKING,
+    });
+    const dialog = page.getByRole("dialog", { name: "Files already there" });
+
+    await page.getByRole("button", { name: "Add torrent" }).click();
+    await dialog.getByRole("button", { name: answer }).click();
+
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("Waiting for your answer")).toBeHidden();
+    await expect(page.getByRole("alert")).toContainText(
+      "bad.torrent: not a torrent file",
+    );
+  });
+}
+
+test("clears the failure of an answer when asked again", async ({ page }) => {
+  await openApp(page, { torrents: [ASKING], pickedFolder: "/Volumes/gone" });
+  const dialog = page.getByRole("dialog", { name: "Files already there" });
+
+  await page.getByText("Waiting for your answer").click();
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "the folder is not there",
+  );
+
+  await page.getByText("Waiting for your answer").click();
+  await dialog.getByRole("button", { name: "Reuse" }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Waiting for your answer")).toBeHidden();
+  await expect(page.getByRole("alert")).toBeHidden();
+});
+
+test("removes a torrent instead of using the files that are there", async ({
+  page,
+}) => {
+  await openApp(page, { torrents: [ASKING] });
+  const dialog = page.getByRole("dialog", { name: "Files already there" });
+
+  await page.getByText("Waiting for your answer").click();
+  await dialog.getByRole("button", { name: "Remove torrent" }).click();
+
+  await expect(page.getByText("No torrents yet.")).toBeVisible();
+  expect(await calls(page)).toEqual([
+    ["remove_torrent", { infoHash: "one", deleteFiles: false }],
+  ]);
+});
+
+test("asks about the files that are already there only when asked, and can wait", async ({
+  page,
+}) => {
+  await openApp(page, { torrents: [ASKING] });
+  const row = page.getByRole("button", { name: "one", exact: false }).first();
+  const dialog = page.getByRole("dialog", { name: "Files already there" });
+
+  await page.clock.runFor(3000);
+  await expect(row).toContainText("Waiting for your answer");
+  await expect(dialog).toBeHidden();
+  await row.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await row.click();
+  await dialog.getByRole("button", { name: "Decide later" }).click();
+
+  await page.clock.runFor(3000);
+  await expect(dialog).toBeHidden();
+  await expect(row).toContainText("Waiting for your answer");
+  expect(await calls(page)).toEqual([]);
+});
+
+test("asks again if the files are also in the other folder", async ({ page }) => {
+  await openApp(page, { torrents: [ASKING], pickedFolder: "/Users/ada/Movies" });
+  const dialog = page.getByRole("dialog", { name: "Files already there" });
+
+  await page.getByText("Waiting for your answer").click();
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+
+  await expect(dialog).toContainText("already in /Users/ada/Movies");
+  expect((await calls(page)).slice(1)).toEqual([
+    ["change_folder", { infoHash: "one", folder: "/Users/ada/Movies" }],
+  ]);
+});
+
+test("downloads to another folder instead of using the files that are there", async ({
+  page,
+}) => {
+  await openApp(page, { torrents: [ASKING], pickedFolder: "/Users/ada/New" });
+  const dialog = page.getByRole("dialog", { name: "Files already there" });
+
+  await page.getByText("Waiting for your answer").click();
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Downloading", { exact: true })).toBeVisible();
+  expect((await calls(page)).slice(1)).toEqual([
+    ["change_folder", { infoHash: "one", folder: "/Users/ada/New" }],
+  ]);
+});
 
 test("keeps the torrent when removing it is cancelled", async ({ page }) => {
   await openApp(page, { torrents: [torrent("one")] });

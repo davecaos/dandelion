@@ -8,6 +8,8 @@ diesel::table! {
         added_at -> BigInt,
         position -> BigInt,
         folder -> Nullable<Text>,
+        link -> Nullable<Text>,
+        started -> Bool,
     }
 }
 

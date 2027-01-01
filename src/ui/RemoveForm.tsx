@@ -1,11 +1,21 @@
 import Button from "../components/Button";
 
 interface Props {
+  /** Whether Dandelion has downloaded anything for this torrent. */
+  hasFiles: boolean;
   onCancel: () => void;
   onRemove: (deleteFiles: boolean) => void;
 }
 
-function RemoveForm({ onCancel, onRemove }: Props) {
+function RemoveForm({ hasFiles, onCancel, onRemove }: Props) {
+  if (!hasFiles) {
+    return (
+      <div className="flex justify-end gap-2">
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button onClick={() => onRemove(false)}>Remove</Button>
+      </div>
+    );
+  }
   return (
     <>
       <p className="mb-4">

@@ -30,12 +30,14 @@ There are no installers for Windows or Linux yet, but you can [build the app](#b
 - Add one or more `.torrent` files from a file dialog.
 - Choose where torrents are downloaded. Dandelion asks the first time it opens, suggests the Downloads folder of the system, and lets you change it in the preferences.
 - Paste a magnet link, an info hash or the address of a `.torrent` file at the top of the window, and press Enter or the + button. If the link asks for only some of the files, only those are downloaded.
+- A magnet link goes to the list at once. Dandelion looks for its files until another peer sends their list, and goes on looking after a restart.
+- If files of a new torrent are already in the download folder, Dandelion asks before touching them. You can reuse them, choose another folder, remove the torrent or decide later.
 - Click a magnet link in the browser to open Dandelion with the link ready to add.
 - A download queue: the torrents at the top of the list go first, three at a time, and the others wait. You can change that number or remove the limit in the preferences. A download that receives nothing for a minute stops counting, so it does not hold back the next one.
 - Drag a torrent up or down to change its priority, or press Alt with the up or down arrow.
-- A live list with progress, state (checking files, downloading, seeding, waiting for schedule, queued, paused or error), size, download and upload speed, connected peers and time left.
+- A live list with progress, state (searching, waiting for your answer, checking files, downloading, seeding, waiting for schedule, queued, paused or error), size, download and upload speed, connected peers and time left.
 - An icon on each torrent for the type of file it is: folder, video, audio, image, document, archive or disk image.
-- Click a torrent to show its files in the folder they download to.
+- Click a torrent to show its files in the folder they download to. A torrent that is waiting for your answer asks again instead.
 - Pause, resume and remove a torrent. Removing asks whether to move the downloaded files to the Trash too.
 - Settings for each torrent: a download limit, an upload limit and which files to download.
 - A weekly schedule for all torrents: for each hour, download and seed, only download, only seed, or neither. Turning it off keeps the hours you chose.
@@ -128,12 +130,12 @@ The database keeps a copy of each `.torrent` file, so the original can be moved 
 
 ## Limitations
 
-- A magnet link is added once another peer sends the list of its files. If nobody does in a minute, Dandelion says so and keeps the link there to try again.
+- Looking for the files of a magnet link does not count as a download. It ignores the schedule, does not keep the computer awake, and does not hold back what Dandelion does when the downloads finish.
 - Magnet links that are only for BitTorrent v2 do not work.
 - If another app already opens magnet links, the system or the browser decides which one to use. On Linux, clicking a link only works if Dandelion was installed from a package, not with the AppImage.
 - Changing the download folder is only for new torrents. Those already in the list stay in the folder they were added to, and cannot be moved from Dandelion.
 - If the disk of a torrent is not connected, the torrent shows an error and goes on when you connect it. This only works with folders chosen in Dandelion, and not if the system leaves an empty folder in the place of the disk, as some Linux setups do.
-- A file in the download folder with the same name as one in the torrent is checked and reused, and the parts that do not match are overwritten.
+- If you reuse files that were already there, the parts that do not match the torrent are overwritten, and they do not go to the Trash.
 - Files are checked again every time the app starts, which takes a while for large torrents.
 - Files that cannot be moved to the Trash, such as those on some network disks, stay where they are, and Dandelion tells you. On macOS, the Trash may not offer Put Back for them.
 - Changing the speed limit of a torrent checks its files again before it goes on.

@@ -24,6 +24,8 @@ import SortableList from "../components/SortableList";
 import { formatBytes } from "../format";
 
 const STATE_LABELS: Record<TorrentState, string> = {
+  searching: "Searching",
+  asking: "Waiting for your answer",
   checking: "Checking files",
   downloading: "Downloading",
   seeding: "Seeding",
@@ -34,6 +36,8 @@ const STATE_LABELS: Record<TorrentState, string> = {
 };
 
 const STATE_COLORS: Record<TorrentState, string> = {
+  searching: "text-checking",
+  asking: "text-paused",
   checking: "text-checking",
   downloading: "text-accent",
   seeding: "text-seeding",
@@ -62,15 +66,35 @@ function isWaiting(state: TorrentState) {
   return state === "scheduled" || state === "queued";
 }
 
+/** What a click on the row does, if anything, and how its tooltip says it. */
+function rowAction(
+  torrent: Torrent,
+  onReveal: Props["onReveal"],
+  onAsk: Props["onAsk"],
+) {
+  if (torrent.totalBytes === null) {
+    return { tooltip: "Drag to change its priority", onClick: () => {} };
+  }
+  if (torrent.state === "asking") {
+    return {
+      tooltip: "Choose what to do, or drag to change its priority",
+      onClick: () => onAsk(torrent),
+    };
+  }
+  return {
+    tooltip: "Show in folder, or drag to change its priority",
+    onClick: () => onReveal(torrent),
+  };
+}
+
 function TorrentProgress({ torrent }: { torrent: Torrent }) {
-  const percent =
-    torrent.totalBytes > 0
-      ? (torrent.progressBytes / torrent.totalBytes) * 100
-      : 0;
-  // progressBytes counts verified bytes while checking and is unknown after an error.
-  const showsDownloaded =
-    torrent.state !== "checking" && torrent.state !== "error";
-  const size = formatBytes(torrent.totalBytes);
+  const percent = torrent.totalBytes
+    ? (torrent.progressBytes / torrent.totalBytes) * 100
+    : 0;
+  // progressBytes counts verified bytes while checking and is unknown in the others.
+  const showsDownloaded = !["checking", "asking", "error"].includes(
+    torrent.state,
+  );
 
   return (
     <>
@@ -81,12 +105,15 @@ function TorrentProgress({ torrent }: { torrent: Torrent }) {
       />
       <span className="flex flex-wrap gap-x-4 text-sm opacity-80 *:inline-flex *:items-center *:gap-1">
         <span>{STATE_LABELS[torrent.state]}</span>
-        <span>{percent.toFixed(1)}%</span>
-        <span>
-          {showsDownloaded
-            ? `${formatBytes(torrent.progressBytes)} of ${size}`
-            : size}
-        </span>
+        {torrent.totalBytes !== null && (
+          <>
+            <span>{percent.toFixed(1)}%</span>
+            <span>
+              {showsDownloaded && `${formatBytes(torrent.progressBytes)} of `}
+              {formatBytes(torrent.totalBytes)}
+            </span>
+          </>
+        )}
         {isActive(torrent.state) && (
           <>
             <span title="Download speed">
@@ -122,6 +149,8 @@ function TorrentProgress({ torrent }: { torrent: Torrent }) {
 interface Props {
   torrents: Torrent[];
   onReveal: (torrent: Torrent) => void;
+  /** Asks what to do with the files that are already there. */
+  onAsk: (torrent: Torrent) => void;
   onPause: (torrent: Torrent) => void;
   onResume: (torrent: Torrent) => void;
   onRemove: (torrent: Torrent) => void;
@@ -132,6 +161,7 @@ interface Props {
 function TorrentList({
   torrents,
   onReveal,
+  onAsk,
   onPause,
   onResume,
   onRemove,
@@ -149,8 +179,7 @@ function TorrentList({
           />
         }
         title={torrent.name}
-        tooltip="Show in folder, or drag to change its priority"
-        onClick={() => onReveal(torrent)}
+        {...rowAction(torrent, onReveal, onAsk)}
         actions={
           <>
             {(isActive(torrent.state) || isWaiting(torrent.state)) && (
@@ -166,9 +195,11 @@ function TorrentList({
             <IconButton label="Remove" onClick={() => onRemove(torrent)}>
               <TrashIcon size={18} />
             </IconButton>
-            <IconButton label="Settings" onClick={() => onSettings(torrent)}>
-              <DotsThreeVerticalIcon size={18} weight="bold" />
-            </IconButton>
+            {torrent.totalBytes !== null && torrent.state !== "asking" && (
+              <IconButton label="Settings" onClick={() => onSettings(torrent)}>
+                <DotsThreeVerticalIcon size={18} weight="bold" />
+              </IconButton>
+            )}
           </>
         }
       >

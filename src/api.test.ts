@@ -24,6 +24,8 @@ const CALL: Record<keyof typeof api, () => Promise<unknown>> = {
   pauseTorrent: () => api.pauseTorrent(HASH),
   resumeTorrent: () => api.resumeTorrent(HASH),
   moveTorrent: () => api.moveTorrent(HASH, 1),
+  reuseFiles: () => api.reuseFiles(HASH),
+  changeFolder: () => api.changeFolder(HASH, "missing"),
   removeTorrent: () => api.removeTorrent(HASH, true),
   revealTorrent: () => api.revealTorrent(HASH),
   torrentOptions: () => api.torrentOptions(HASH),

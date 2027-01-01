@@ -3,7 +3,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{anyhow, ensure, Context};
 use diesel::connection::SimpleConnection;
-use diesel::dsl::max;
+use diesel::dsl::{exists, max, select};
 use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel::sqlite::Sqlite;
@@ -26,6 +26,10 @@ pub struct StoredTorrent {
     pub paused: bool,
     /// Where its files are. `None` in those added before the folder could be chosen.
     pub folder: Option<String>,
+    /// The magnet link it was added with, until another peer sends the list of its files.
+    pub link: Option<String>,
+    /// Whether it was loaded before. Until then, the files in its folder are not its own.
+    pub started: bool,
 }
 
 pub struct Db {
@@ -54,6 +58,8 @@ impl Db {
                 torrents::total_bytes.eq(i64::try_from(torrent.total_bytes)?),
                 torrents::paused.eq(torrent.paused),
                 torrents::folder.eq(&torrent.folder),
+                torrents::link.eq(&torrent.link),
+                torrents::started.eq(torrent.started),
                 torrents::position.eq(last.map_or(0, |last| last + 1)),
             ))
             .execute(conn)
@@ -78,21 +84,53 @@ impl Db {
             .with_context(|| format!("reading the torrent file of {info_hash}"))
     }
 
-    pub fn folder(&self, info_hash: &str) -> anyhow::Result<Option<String>> {
+    pub fn torrent(&self, info_hash: &str) -> anyhow::Result<StoredTorrent> {
         torrents::table
             .find(info_hash)
-            .select(torrents::folder)
+            .select(StoredTorrent::as_select())
             .first(&mut *self.conn())
-            .with_context(|| format!("reading the folder of {info_hash}"))
+            .with_context(|| format!("reading torrent {info_hash}"))
+    }
+
+    pub fn contains(&self, info_hash: &str) -> anyhow::Result<bool> {
+        select(exists(torrents::table.find(info_hash)))
+            .get_result(&mut *self.conn())
+            .with_context(|| format!("looking for torrent {info_hash}"))
     }
 
     pub fn set_paused(&self, info_hash: &str, paused: bool) -> anyhow::Result<()> {
-        let updated = diesel::update(torrents::table.find(info_hash))
+        let rows = diesel::update(torrents::table.find(info_hash))
             .set(torrents::paused.eq(paused))
-            .execute(&mut *self.conn())
-            .with_context(|| format!("updating torrent {info_hash}"))?;
-        ensure!(updated == 1, "torrent {info_hash} is not in the database");
-        Ok(())
+            .execute(&mut *self.conn());
+        ensure_updated(info_hash, rows)
+    }
+
+    pub fn set_started(&self, info_hash: &str, started: bool) -> anyhow::Result<()> {
+        let rows = diesel::update(torrents::table.find(info_hash))
+            .set(torrents::started.eq(started))
+            .execute(&mut *self.conn());
+        ensure_updated(info_hash, rows)
+    }
+
+    pub fn set_folder(&self, info_hash: &str, folder: Option<&str>) -> anyhow::Result<()> {
+        let rows = diesel::update(torrents::table.find(info_hash))
+            .set(torrents::folder.eq(folder))
+            .execute(&mut *self.conn());
+        ensure_updated(info_hash, rows)
+    }
+
+    /// Replaces the magnet link of a torrent with what it led to.
+    pub fn set_found(&self, found: &StoredTorrent, torrent_file: &[u8]) -> anyhow::Result<()> {
+        let rows = diesel::update(torrents::table.find(&found.info_hash))
+            .set((
+                torrents::name.eq(&found.name),
+                torrents::torrent_file.eq(torrent_file),
+                torrents::total_bytes.eq(i64::try_from(found.total_bytes)?),
+                torrents::folder.eq(&found.folder),
+                torrents::link.eq(None::<String>),
+            ))
+            .execute(&mut *self.conn());
+        ensure_updated(&found.info_hash, rows)
     }
 
     /// Moves a torrent to a place in the list, counting from 0. Past the end is the last place.
@@ -189,6 +227,12 @@ impl Db {
     }
 }
 
+fn ensure_updated(info_hash: &str, rows: QueryResult<usize>) -> anyhow::Result<()> {
+    let rows = rows.with_context(|| format!("updating torrent {info_hash}"))?;
+    ensure!(rows == 1, "torrent {info_hash} is not in the database");
+    Ok(())
+}
+
 fn connect(
     path: &Path,
     migrations: impl MigrationSource<Sqlite>,
@@ -231,6 +275,8 @@ mod tests {
             total_bytes: 4096,
             paused: false,
             folder: None,
+            link: None,
+            started: true,
         }
     }
 
@@ -312,10 +358,71 @@ mod tests {
         db.insert(&torrent("aaaa"), b"first file").unwrap();
         db.insert(&elsewhere, b"second file").unwrap();
 
-        assert_eq!(db.folder("aaaa").unwrap(), None);
-        assert_eq!(db.folder("bbbb").unwrap(), elsewhere.folder);
-        assert!(db.folder("cccc").is_err());
+        assert_eq!(db.torrent("aaaa").unwrap(), torrent("aaaa"));
+        assert_eq!(db.torrent("bbbb").unwrap(), elsewhere);
+        assert!(db.torrent("cccc").is_err());
         assert_eq!(db.list().unwrap(), [torrent("aaaa"), elsewhere]);
+
+        db.set_folder("aaaa", Some("/disk/music")).unwrap();
+        let folder = db.torrent("aaaa").unwrap().folder;
+        assert_eq!(folder.as_deref(), Some("/disk/music"));
+        assert!(db.set_folder("cccc", None).is_err());
+    }
+
+    #[test]
+    fn knows_which_torrents_are_stored() {
+        let db = memory_db();
+        db.insert(&torrent("aaaa"), b"file").unwrap();
+
+        assert!(db.contains("aaaa").unwrap());
+        assert!(!db.contains("bbbb").unwrap());
+    }
+
+    #[test]
+    fn stores_whether_a_torrent_was_started() {
+        let db = memory_db();
+        let waiting = StoredTorrent {
+            started: false,
+            ..torrent("aaaa")
+        };
+        db.insert(&waiting, b"file").unwrap();
+        assert_eq!(db.list().unwrap(), [waiting]);
+
+        db.set_started("aaaa", true).unwrap();
+
+        assert_eq!(db.list().unwrap(), [torrent("aaaa")]);
+        assert!(db.set_started("bbbb", true).is_err());
+    }
+
+    #[test]
+    fn replaces_a_magnet_link_with_the_torrent_it_led_to() {
+        let db = memory_db();
+        let searching = StoredTorrent {
+            name: "aaaa".to_owned(),
+            total_bytes: 0,
+            paused: true,
+            link: Some("magnet:?xt=urn:btih:aaaa".to_owned()),
+            started: false,
+            ..torrent("aaaa")
+        };
+        db.insert(&searching, b"").unwrap();
+        db.insert(&torrent("bbbb"), b"second file").unwrap();
+        assert_eq!(db.torrent("aaaa").unwrap(), searching);
+
+        let found = StoredTorrent {
+            folder: Some("/disk/movies".to_owned()),
+            started: false,
+            ..torrent("aaaa")
+        };
+        db.set_found(&found, b"first file").unwrap();
+
+        let still_paused = StoredTorrent {
+            paused: true,
+            ..found
+        };
+        assert_eq!(db.list().unwrap(), [still_paused, torrent("bbbb")]);
+        assert_eq!(db.torrent_file("aaaa").unwrap(), b"first file");
+        assert!(db.set_found(&torrent("cccc"), b"file").is_err());
     }
 
     #[test]
@@ -545,6 +652,8 @@ mod tests {
                 added_at INTEGER NOT NULL DEFAULT (unixepoch()),
                 position INTEGER NOT NULL DEFAULT 0,
                 folder TEXT,
+                link TEXT,
+                started INTEGER NOT NULL DEFAULT 1,
                 comment TEXT
             );
             INSERT INTO new_torrents SELECT *, NULL FROM torrents;

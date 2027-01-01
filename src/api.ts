@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type TorrentState =
+  | "searching"
+  | "asking"
   | "checking"
   | "downloading"
   | "seeding"
@@ -24,12 +26,14 @@ export interface Torrent {
   name: string;
   kind: FileKind;
   state: TorrentState;
-  totalBytes: number;
+  /** `null` until the files of a magnet link are known. */
+  totalBytes: number | null;
   progressBytes: number;
   downloadSpeed: number;
   uploadSpeed: number;
   peers: number;
   eta: string | null;
+  /** What went wrong or, while asking, which files are already there. */
   error: string | null;
 }
 
@@ -130,6 +134,16 @@ export function resumeTorrent(infoHash: string): Promise<void> {
 /** `index` is the new place in the list, where the first ones download before the others. */
 export function moveTorrent(infoHash: string, index: number): Promise<void> {
   return invoke("move_torrent", { infoHash, index });
+}
+
+/** Downloads over the files that were already there, and keeps the parts that match. */
+export function reuseFiles(infoHash: string): Promise<void> {
+  return invoke("reuse_files", { infoHash });
+}
+
+/** Downloads to another folder, for a torrent whose files were already there. */
+export function changeFolder(infoHash: string, folder: string): Promise<void> {
+  return invoke("change_folder", { infoHash, folder });
 }
 
 export function removeTorrent(

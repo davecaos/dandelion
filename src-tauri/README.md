@@ -34,9 +34,9 @@ React UI ── invoke ──▶ commands.rs ──▶ AppState ──▶ librqb
 ### Two sources of truth
 
 - **The librqbit session** knows what is happening now: progress, speeds, peers and state. It lives in memory only.
-- **The database** knows what must survive a restart: the `.torrent` file, the folder it downloads to, whether it is paused, its place in the list, and its settings.
+- **The database** knows what must survive a restart: the `.torrent` file, or the magnet link until there is one, the folder it downloads to, whether it is paused, its place in the list, and its settings.
 
-When the app starts, `AppState::new` reads the database and loads every torrent into the session, which checks the files already on disk. A torrent that cannot be loaded stays in the list as an error, and the others go on. If the reason is that its folder is not there, `follow_folder` loads it when the folder is back.
+When the app starts, `AppState::new` reads the database and loads every torrent whose files are known into the session, which checks the files already on disk. A torrent that cannot be loaded stays in the list as an error, or as [asking](#files-that-are-already-there), and the others go on. If the reason is that its folder is not there, `follow_folder` loads it when the folder is back.
 
 `list` joins both into `TorrentView`, which is what the UI receives once a second. A torrent is identified everywhere by its info hash.
 
@@ -45,6 +45,16 @@ When the app starts, `AppState::new` reads the database and loads every torrent 
 `download_folder` in `AppSettings` is only for new torrents. It is `None` until the user answers the dialog that the UI shows the first time.
 
 Each torrent keeps its own folder in the `folder` column, so changing the preference does not make the others download again. It is `NULL` in the torrents added before the folder could be chosen, which are in the Downloads folder of the system.
+
+### Magnet links
+
+`add_link` only saves a magnet link, in the `link` column, so it answers at once. `follow_search` then looks for its files in the background, as long as it takes. When another peer sends their list, `store_found` puts the `.torrent` file in the place of the link, and the torrent is loaded like any other. `searches` has the searches that are running, which start again with the app.
+
+### Files that are already there
+
+librqbit overwrites the files it finds in the folder of a torrent, so `load` looks for them first. If there are any, it fails with `ExistingFiles`, and the torrent waits in the list, as `asking`, until the UI calls `reuse_files` or `change_folder`.
+
+The `started` column tells the files of the user from those that Dandelion downloaded. It is set just before a torrent is added to the session for the first time, and from then on its files are not asked about. If librqbit cannot add the torrent, `load` sets it back and deletes the empty files that librqbit made before it failed.
 
 ### Installing on macOS
 
@@ -56,15 +66,16 @@ The copy in Applications has no quarantine mark, because the user already let ma
 
 ### The schedule, the queue and the end of the downloads
 
-A thread started in `lib.rs` calls `AppState::tick` once a second. It does three things:
+A thread started in `lib.rs` calls `AppState::tick` once a second. It does four things:
 
+- **Follows the magnet links**, as explained [above](#magnet-links).
 - **Applies the schedule and the queue.** `arrange` pauses or resumes each torrent in the session. The `paused` column is only what the user chose, so a torrent that is paused in the session and not in the database is waiting. The UI gets it as `scheduled` if the schedule does not let it run now, and as `queued` if it does.
 - **Notices that the downloads finished.** `Batch` remembers which torrents were unfinished. When none is left and at least one finished, it counts down a minute and then `power::run` does what the user chose.
 - **Says whether to keep the computer awake**, which is while something is downloading. `lib.rs` passes the answer to `power::Awake`, always from the same thread, because Windows needs it.
 
 librqbit has no queue or priorities. `Queue` gives the places there are, `max_downloads`, to the unfinished torrents that the user and the schedule allow, in the order of the `position` column. A download that receives nothing for a minute goes on, but leaves its place to the next one, so a torrent without peers at the top does not stop the others. Torrents that are seeding, being checked or paused by the user take no place.
 
-Anything that pauses, resumes, moves, reloads or removes a torrent holds the `changing` lock, so that `tick` never sees one halfway.
+Anything that adds, pauses, resumes, moves, reloads or removes a torrent holds the `changing` lock, so that `tick` never sees one halfway.
 
 To try quitting, sleeping or shutting down, remember that `power::run` really does it. Tests must not call it.
 
@@ -127,12 +138,13 @@ Never edit or delete a migration that has been released, because databases that 
 
 ### librqbit details to know
 
-- A magnet link only says which torrent it is, so librqbit asks other peers for the rest, and waits for them without a limit. `add_link` gives it a minute. It asks with `list_only`, to get a `.torrent` file that can be saved, and then adds that file like any other.
+- A magnet link only says which torrent it is, so librqbit asks other peers for the rest, and waits for them without a limit. It asks each peer only once, so `search` starts again every few minutes, to ask those that were busy. It asks with `list_only`, to get a `.torrent` file that can be saved and to touch no file.
 - It downloads whatever an `http` address has into memory, whatever its size, so `add_link` downloads the file itself.
 - It only takes the speed limits of a torrent when it is added, so changing them removes the torrent from the session and loads it again.
 - A limit below 16 KiB/s makes every block fail.
 - The chosen files cannot be changed while a torrent is being checked, so in that state it is loaded again too.
-- It gives a torrent with several files a folder of its own only inside the default folder. With `output_folder` it uses that path as it is, so `folder_for` adds the folder.
+- It gives a torrent with several files a folder of its own only inside the default folder. With `output_folder` it uses that path as it is, so `own_folder` adds the folder.
+- It refuses a `..` in the path of a file, but not one that starts with a byte order mark, which it drops later. `new_torrent` checks the paths as they will be used.
 - When it deletes the files of a torrent, it also deletes the folder they were in if it is left empty, even if the user chose it. That is why `remove` deletes the files itself.
 - It reports speeds in MiB/s, although the field is called `mbps`.
 

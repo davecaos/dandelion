@@ -26,6 +26,8 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         pause_torrent,
         resume_torrent,
         move_torrent,
+        reuse_files,
+        change_folder,
         remove_torrent,
         reveal_torrent,
         torrent_options,
@@ -110,6 +112,23 @@ pub async fn move_torrent(
 ) -> Result<(), String> {
     state
         .move_to(&info_hash, index, Slot::now())
+        .await
+        .map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn reuse_files(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
+    state.reuse_files(&info_hash).await.map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn change_folder(
+    info_hash: String,
+    folder: PathBuf,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .change_folder(&info_hash, &folder)
         .await
         .map_err(to_message)
 }
@@ -315,6 +334,9 @@ mod tests {
         let added = ui.call("add_torrent", json!({ "path": show.torrent_path }));
 
         assert_eq!(added, Ok(Value::Null));
+        assert_eq!(ui.list()[0]["state"], "asking");
+        let reused = ui.call("reuse_files", json!({ "infoHash": show.info_hash }));
+        assert_eq!(reused, Ok(Value::Null));
         assert_eq!(
             ui.list_once_checked(),
             [json!({
@@ -331,6 +353,22 @@ mod tests {
                 "error": null,
             })]
         );
+    }
+
+    #[test]
+    fn downloads_to_another_folder_when_the_files_are_already_there() {
+        let show = block_on(Show::new("command-folder"));
+        let ui = Ui::new(block_on(offline_state(&show.dir)));
+        let folder = show.dir.join("another");
+        std::fs::create_dir(&folder).unwrap();
+        ui.call("add_torrent", json!({ "path": show.torrent_path }))
+            .unwrap();
+
+        let args = json!({ "infoHash": show.info_hash, "folder": folder });
+        assert_eq!(ui.call("change_folder", args), Ok(Value::Null));
+
+        assert_eq!(ui.list_once_checked()[0]["state"], "downloading");
+        assert!(folder.join("show/1.mkv").exists());
     }
 
     #[test]

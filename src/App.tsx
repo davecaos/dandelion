@@ -13,11 +13,13 @@ import {
   appSettings,
   automationStatus,
   cancelAfterDownloads,
+  changeFolder,
   listTorrents,
   moveTorrent,
   pauseTorrent,
   removeTorrent,
   resumeTorrent,
+  reuseFiles,
   revealTorrent,
   setDownloadFolder,
   takeLink,
@@ -38,6 +40,7 @@ import IconButton from "./components/IconButton";
 import { AFTER_DOWNLOADS_LABELS } from "./ui/afterDownloads";
 import AddForm from "./ui/AddForm";
 import Countdown from "./ui/Countdown";
+import ExistingFilesForm from "./ui/ExistingFilesForm";
 import FolderForm from "./ui/FolderForm";
 import PreferencesForm from "./ui/PreferencesForm";
 import RemoveForm from "./ui/RemoveForm";
@@ -68,6 +71,8 @@ function App() {
   const [suggestedFolder, setSuggestedFolder] = useState<string | null>(null);
   const [openedLink, setOpenedLink] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Torrent | null>(null);
+  /** The torrent whose files were already there, while the user is asked about it. */
+  const [asking, setAsking] = useState<Torrent | null>(null);
 
   async function refresh() {
     try {
@@ -130,10 +135,9 @@ function App() {
     }
   }
 
-  /** Tells whether the action worked. */
-  async function run(action: () => Promise<void>) {
+  /** Tells whether the action worked. Keeps the error that is shown, unless it fails too. */
+  async function attempt(action: () => Promise<void>) {
     let worked = true;
-    setError(null);
     try {
       await action();
     } catch (cause) {
@@ -142,6 +146,39 @@ function App() {
     }
     await refresh();
     return worked;
+  }
+
+  function run(action: () => Promise<void>) {
+    setError(null);
+    return attempt(action);
+  }
+
+  /** Asks about the files of a torrent that waits for it, unless it is already asking about one. */
+  async function ask(concerns: (torrent: Torrent) => boolean) {
+    const waiting = (await listTorrents()).find(
+      (torrent) => torrent.state === "asking" && concerns(torrent),
+    );
+    if (waiting !== undefined) {
+      setAsking((current) => current ?? waiting);
+    }
+  }
+
+  function add(action: () => Promise<void>) {
+    return run(async () => {
+      await action();
+      await ask(({ infoHash }) =>
+        torrents.every((known) => known.infoHash !== infoHash),
+      );
+    });
+  }
+
+  async function downloadElsewhere({ infoHash }: Torrent) {
+    const folder = await open({ directory: true });
+    if (folder !== null) {
+      setAsking(null);
+      await changeFolder(infoHash, folder);
+      await ask((torrent) => torrent.infoHash === infoHash);
+    }
   }
 
   function chooseFolder(
@@ -197,8 +234,8 @@ function App() {
               <AddForm
                 openedLink={openedLink}
                 onLinkShown={() => setOpenedLink(null)}
-                onChooseFiles={() => run(chooseTorrents)}
-                onAddLink={(link) => run(() => addLink(link))}
+                onChooseFiles={() => add(chooseTorrents)}
+                onAddLink={(link) => add(() => addLink(link))}
               />
               <IconButton
                 label="Preferences"
@@ -239,6 +276,10 @@ function App() {
           <TorrentList
             torrents={torrents}
             onReveal={({ infoHash }) => run(() => revealTorrent(infoHash))}
+            onAsk={(torrent) => {
+              setError(null);
+              setAsking(torrent);
+            }}
             onPause={({ infoHash }) => run(() => pauseTorrent(infoHash))}
             onResume={({ infoHash }) => run(() => resumeTorrent(infoHash))}
             onRemove={setRemoving}
@@ -270,10 +311,35 @@ function App() {
           onClose={() => setRemoving(null)}
         >
           <RemoveForm
+            hasFiles={
+              removing.totalBytes !== null && removing.state !== "asking"
+            }
             onCancel={() => setRemoving(null)}
             onRemove={(deleteFiles) => {
               setRemoving(null);
               run(() => removeTorrent(removing.infoHash, deleteFiles));
+            }}
+          />
+        </Dialog>
+      )}
+      {asking !== null && (
+        <Dialog
+          title="Files already there"
+          subtitle={asking.name}
+          onClose={() => setAsking(null)}
+          wide
+        >
+          <ExistingFilesForm
+            reason={asking.error!}
+            onCancel={() => setAsking(null)}
+            onRemove={() => {
+              setAsking(null);
+              attempt(() => removeTorrent(asking.infoHash, false));
+            }}
+            onChooseFolder={() => attempt(() => downloadElsewhere(asking))}
+            onReuse={() => {
+              setAsking(null);
+              attempt(() => reuseFiles(asking.infoHash));
             }}
           />
         </Dialog>

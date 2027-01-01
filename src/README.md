@@ -17,6 +17,7 @@ App.tsx                     state, errors, and what each action does
     ├── ui/FolderForm.tsx   where to download, asked the first time
     │   └── ui/FolderPicker.tsx  a folder, and the button to change it
     ├── ui/RemoveForm.tsx   whether to delete the downloaded files too
+    ├── ui/ExistingFilesForm.tsx  what to do with the files that are already there
     ├── ui/SettingsForm.tsx speed limits and files of a torrent
     ├── ui/PreferencesForm.tsx  the folder, the queue, the schedule and the end of the downloads
     │   ├── ui/FolderPicker.tsx

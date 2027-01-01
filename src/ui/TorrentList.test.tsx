@@ -24,6 +24,7 @@ function renderTorrent(changes: Partial<Torrent> = {}) {
   const torrent = { ...TORRENT, ...changes };
   const callbacks = {
     onReveal: vi.fn(),
+    onAsk: vi.fn(),
     onPause: vi.fn(),
     onResume: vi.fn(),
     onRemove: vi.fn(),
@@ -74,6 +75,22 @@ test("shows only the size while checking the files", () => {
   expect(screen.getByText("4.0 KiB")).toBeDefined();
 });
 
+test("shows no size while the files of a magnet link are not known", () => {
+  renderTorrent({ state: "searching", totalBytes: null, progressBytes: 0 });
+
+  expect(screen.getByText("Searching")).toBeDefined();
+  expect(screen.queryByText(/%| of /)).toBeNull();
+});
+
+test("shows which files are already there", () => {
+  const error = "debian.iso is already in /Downloads";
+  renderTorrent({ state: "asking", error });
+
+  expect(screen.getByText("Waiting for your answer")).toBeDefined();
+  expect(screen.getByText("4.0 KiB")).toBeDefined();
+  expect(screen.getByText(error)).toBeDefined();
+});
+
 test("shows what went wrong with a torrent", () => {
   renderTorrent({ state: "error", error: "disk is full" });
 
@@ -87,7 +104,7 @@ test("shows an empty torrent at 0%", () => {
   expect(screen.getByText("0.0%")).toBeDefined();
 });
 
-test.each<[TorrentState, string[]]>([
+test.each<[TorrentState, string[], Partial<Torrent>?]>([
   ["downloading", ["Pause", "Remove", "Settings"]],
   ["seeding", ["Pause", "Remove", "Settings"]],
   ["scheduled", ["Pause", "Remove", "Settings"]],
@@ -95,8 +112,11 @@ test.each<[TorrentState, string[]]>([
   ["paused", ["Resume", "Remove", "Settings"]],
   ["checking", ["Remove", "Settings"]],
   ["error", ["Remove", "Settings"]],
-])("offers the right buttons when %s", (state, expected) => {
-  renderTorrent({ state });
+  ["asking", ["Remove"]],
+  ["searching", ["Remove"], { totalBytes: null }],
+  ["error", ["Remove"], { totalBytes: null }],
+])("offers the right buttons when %s", (state, expected, changes) => {
+  renderTorrent({ state, ...changes });
 
   const labels = screen
     .getAllByRole("button")
@@ -110,6 +130,7 @@ test.each([
   ["Remove", "downloading", "onRemove"],
   ["Settings", "downloading", "onSettings"],
   [/debian\.iso/, "downloading", "onReveal"],
+  [/debian\.iso/, "asking", "onAsk"],
 ] as const)("clicking %s runs only its action", async (name, state, action) => {
   const { torrent, callbacks } = renderTorrent({ state });
 
@@ -117,5 +138,18 @@ test.each([
 
   for (const [key, callback] of Object.entries(callbacks)) {
     expect(callback.mock.calls, key).toEqual(key === action ? [[torrent]] : []);
+  }
+});
+
+test("clicking a torrent whose files are not known does nothing", async () => {
+  const { callbacks } = renderTorrent({
+    state: "searching",
+    totalBytes: null,
+  });
+
+  await userEvent.click(screen.getByRole("button", { name: /debian\.iso/ }));
+
+  for (const [key, callback] of Object.entries(callbacks)) {
+    expect(callback, key).not.toHaveBeenCalled();
   }
 });

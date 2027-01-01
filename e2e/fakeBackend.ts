@@ -32,6 +32,8 @@ export interface Backend {
   linkMs: number;
   /** A link that was clicked in another app. */
   openedLink: string | null;
+  /** The torrent that is added. */
+  added: Torrent;
   options: TorrentOptions;
   settings: AppSettings;
   automation: AutomationStatus;
@@ -124,8 +126,11 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
         },
         add_link: async ({ link }) => {
           await new Promise((resolve) => setTimeout(resolve, linkMs));
-          if (link !== "magnet:?xt=good") {
-            throw "nobody sent this torrent";
+          if (
+            link !== "magnet:?xt=good" &&
+            link !== "https://example.com/good.torrent"
+          ) {
+            throw "there is no torrent file at this address";
           }
           torrents.push(added);
         },
@@ -143,6 +148,21 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
         move_torrent: (args) => {
           const [moved] = torrents.splice(torrents.indexOf(find(args)), 1);
           torrents.splice(args.index as number, 0, moved);
+        },
+        reuse_files: (args) => {
+          Object.assign(find(args), { state: "downloading", error: null });
+        },
+        change_folder: (args) => {
+          if (args.folder === "/Volumes/gone") {
+            throw "the folder is not there";
+          }
+          const taken = args.folder === "/Users/ada/Movies";
+          Object.assign(
+            find(args),
+            taken
+              ? { error: "movie.mkv is already in /Users/ada/Movies" }
+              : { state: "downloading", error: null },
+          );
         },
         remove_torrent: (args) => {
           torrents.splice(torrents.indexOf(find(args)), 1);
