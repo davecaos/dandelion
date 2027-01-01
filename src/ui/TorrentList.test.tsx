@@ -91,6 +91,13 @@ test("shows which files are already there", () => {
   expect(screen.getByText(error)).toBeDefined();
 });
 
+test("shows how much is copied while moving the files", () => {
+  renderTorrent({ state: "moving", progressBytes: 1024 });
+
+  expect(screen.getByText("Moving files")).toBeDefined();
+  expect(screen.getByText("1.0 KiB of 4.0 KiB")).toBeDefined();
+});
+
 test("shows what went wrong with a torrent", () => {
   renderTorrent({ state: "error", error: "disk is full" });
 
@@ -113,6 +120,7 @@ test.each<[TorrentState, string[], Partial<Torrent>?]>([
   ["checking", ["Remove", "Settings"]],
   ["error", ["Remove", "Settings"]],
   ["asking", ["Remove"]],
+  ["moving", []],
   ["searching", ["Remove"], { totalBytes: null }],
   ["error", ["Remove"], { totalBytes: null }],
 ])("offers the right buttons when %s", (state, expected, changes) => {
@@ -141,11 +149,11 @@ test.each([
   }
 });
 
-test("clicking a torrent whose files are not known does nothing", async () => {
-  const { callbacks } = renderTorrent({
-    state: "searching",
-    totalBytes: null,
-  });
+test.each<Partial<Torrent>>([
+  { state: "searching", totalBytes: null },
+  { state: "moving" },
+])("clicking a torrent without files to show does nothing", async (changes) => {
+  const { callbacks } = renderTorrent(changes);
 
   await userEvent.click(screen.getByRole("button", { name: /debian\.iso/ }));
 

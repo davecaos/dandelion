@@ -1,9 +1,10 @@
 import { useState } from "react";
-import type { FormEvent } from "react";
+import type { ComponentProps, FormEvent } from "react";
 import type { TorrentOptions, TorrentSettings } from "../api";
 import Button from "../components/Button";
 import TextField from "../components/TextField";
 import { formatBytes } from "../format";
+import FolderPicker from "./FolderPicker";
 
 const KIBIBYTE = 1024;
 const MIN_LIMIT_KIB = 16;
@@ -26,12 +27,14 @@ function readLimit(form: FormData, name: string): number | null {
 
 interface Props {
   options: TorrentOptions;
+  onChooseFolder: ComponentProps<typeof FolderPicker>["onChooseFolder"];
   onCancel: () => void;
-  onSave: (settings: TorrentSettings) => void;
+  onSave: (settings: TorrentSettings, folder: string) => void;
 }
 
-function SettingsForm({ options, onCancel, onSave }: Props) {
+function SettingsForm({ options, onChooseFolder, onCancel, onSave }: Props) {
   const { settings, files } = options;
+  const [folder, setFolder] = useState(options.folder);
   const [chosen, setChosen] = useState(
     () => new Set(settings.onlyFiles ?? files.map((file) => file.id)),
   );
@@ -48,11 +51,14 @@ function SettingsForm({ options, onCancel, onSave }: Props) {
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    onSave({
-      downloadLimit: readLimit(form, "downloadLimit"),
-      uploadLimit: readLimit(form, "uploadLimit"),
-      onlyFiles: allChosen ? null : [...chosen].sort((a, b) => a - b),
-    });
+    onSave(
+      {
+        downloadLimit: readLimit(form, "downloadLimit"),
+        uploadLimit: readLimit(form, "uploadLimit"),
+        onlyFiles: allChosen ? null : [...chosen].sort((a, b) => a - b),
+      },
+      folder,
+    );
   }
 
   return (
@@ -72,8 +78,14 @@ function SettingsForm({ options, onCancel, onSave }: Props) {
           KiB/s
         </label>
       ))}
+      <h3 className="mt-4 mb-2">Folder</h3>
+      <FolderPicker
+        folder={folder}
+        onChange={setFolder}
+        onChooseFolder={onChooseFolder}
+      />
       <p className="mb-4 text-sm opacity-70">
-        Changing a limit checks the files again before the torrent goes on.
+        If you change it, the files are moved there. A move cannot be cancelled.
       </p>
       {files.length > 1 && (
         <fieldset className="mb-4 max-h-[35vh] overflow-y-auto rounded-lg border border-line px-3 py-2">

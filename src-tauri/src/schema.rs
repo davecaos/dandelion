@@ -10,6 +10,9 @@ diesel::table! {
         folder -> Nullable<Text>,
         link -> Nullable<Text>,
         started -> Bool,
+        pieces -> Nullable<Binary>,
+        file_stamps -> Nullable<Text>,
+        reused -> Bool,
     }
 }
 

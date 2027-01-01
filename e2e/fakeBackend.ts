@@ -30,6 +30,8 @@ export interface Backend {
   pickedFolder: string | null;
   /** How long it takes to find the torrent of a link. */
   linkMs: number;
+  /** How long it takes to copy the files of a torrent to another folder. */
+  moveMs: number;
   /** A link that was clicked in another app. */
   openedLink: string | null;
   /** The torrent that is added. */
@@ -82,6 +84,7 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
       picked,
       pickedFolder,
       linkMs,
+      moveMs,
       openedLink,
       options,
       settings,
@@ -164,6 +167,17 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
               : { state: "downloading", error: null },
           );
         },
+        move_files: async (args) => {
+          const moved = find(args);
+          const { state } = moved;
+          moved.state = "moving";
+          await new Promise((resolve) => setTimeout(resolve, moveMs));
+          moved.state = state;
+          if (args.folder === "/Volumes/gone") {
+            throw "the folder is not there";
+          }
+          options.folder = args.folder as string;
+        },
         remove_torrent: (args) => {
           torrents.splice(torrents.indexOf(find(args)), 1);
         },
@@ -181,7 +195,7 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
         },
         set_download_folder: ({ folder }) => {
           if (folder === "/Volumes/gone") {
-            throw "the download folder is not there";
+            throw "the folder is not there";
           }
           settings.downloadFolder = folder as string;
         },
@@ -224,10 +238,12 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
       picked: [],
       pickedFolder: null,
       linkMs: 0,
+      moveMs: 0,
       openedLink: null,
       options: {
         settings: { downloadLimit: null, uploadLimit: null, onlyFiles: null },
-        files: [],
+        folder: "/Users/ada/Downloads",
+        files: [{ id: 0, path: "movie.mkv", bytes: 4096 }],
       },
       settings: { ...firstRun(), downloadFolder: "/Users/ada/Downloads" },
       automation: { afterDownloads: "nothing", secondsLeft: null, failure: null },

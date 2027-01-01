@@ -6,19 +6,26 @@ mod file_kind;
 mod install;
 mod power;
 mod queue;
+mod relocation;
+mod resume;
 mod schema;
 mod settings;
+mod storage;
 mod torrents;
 
 use std::time::{Duration, Instant};
 
 use tauri::async_runtime::{block_on, spawn_blocking};
-use tauri::{AppHandle, Manager, Url};
+use tauri::{AppHandle, Manager, RunEvent, Url};
 use tauri_plugin_deep_link::DeepLinkExt;
+use tokio::time::timeout;
 
 use automation::{Slot, Step};
 use power::Awake;
 use torrents::AppState;
+
+/// Shorter than the time that the installer of an update waits for the old app.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -48,6 +55,8 @@ pub fn run() {
                 app.path().download_dir()?,
             ))?;
             app.manage(state);
+            #[cfg(unix)]
+            exit_when_terminated(app.handle())?;
 
             if let Some(links) = app.deep_link().get_current()? {
                 open_links(app.handle(), links);
@@ -72,8 +81,28 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(commands::handler())
-        .run(context)
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let (RunEvent::Exit, Some(state)) = (event, app.try_state::<AppState>()) {
+                // The files of a torrent that is not saved in time are only checked again.
+                let _ = block_on(async { timeout(CLOSE_TIMEOUT, state.close()).await });
+            }
+        });
+}
+
+/// Ends the app as the user does when another program asks for it, as the installer of an update.
+#[cfg(unix)]
+fn exit_when_terminated(app: &AppHandle) -> std::io::Result<()> {
+    use tokio::signal::unix::{signal, SignalKind};
+    // It only works inside the runtime.
+    let mut terminated = block_on(async { signal(SignalKind::terminate()) })?;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        terminated.recv().await;
+        app.exit(0);
+    });
+    Ok(())
 }
 
 fn open_links(app: &AppHandle, links: Vec<Url>) {

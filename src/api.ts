@@ -9,6 +9,7 @@ export type TorrentState =
   | "scheduled"
   | "queued"
   | "paused"
+  | "moving"
   | "error";
 
 export type FileKind =
@@ -54,6 +55,8 @@ export interface TorrentFile {
 
 export interface TorrentOptions {
   settings: TorrentSettings;
+  /** Where its files are, or the folder that it has there. */
+  folder: string;
   files: TorrentFile[];
 }
 
@@ -144,6 +147,11 @@ export function reuseFiles(infoHash: string): Promise<void> {
 /** Downloads to another folder, for a torrent whose files were already there. */
 export function changeFolder(infoHash: string, folder: string): Promise<void> {
   return invoke("change_folder", { infoHash, folder });
+}
+
+/** Moves the files of a torrent, which can take a while if the folder is in another disk. */
+export function moveFiles(infoHash: string, folder: string): Promise<void> {
+  return invoke("move_files", { infoHash, folder });
 }
 
 export function removeTorrent(

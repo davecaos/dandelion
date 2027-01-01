@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 /// The Finder writes it in the folders it shows.
-const FINDER_FILE: &str = ".DS_Store";
+pub const FINDER_FILE: &str = ".DS_Store";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Found {

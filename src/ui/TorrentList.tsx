@@ -32,6 +32,7 @@ const STATE_LABELS: Record<TorrentState, string> = {
   scheduled: "Waiting for schedule",
   queued: "Queued",
   paused: "Paused",
+  moving: "Moving files",
   error: "Error",
 };
 
@@ -44,6 +45,7 @@ const STATE_COLORS: Record<TorrentState, string> = {
   scheduled: "text-paused",
   queued: "text-paused",
   paused: "text-paused",
+  moving: "text-checking",
   error: "text-accent",
 };
 
@@ -72,7 +74,7 @@ function rowAction(
   onReveal: Props["onReveal"],
   onAsk: Props["onAsk"],
 ) {
-  if (torrent.totalBytes === null) {
+  if (torrent.totalBytes === null || torrent.state === "moving") {
     return { tooltip: "Drag to change its priority", onClick: () => {} };
   }
   if (torrent.state === "asking") {
@@ -192,14 +194,20 @@ function TorrentList({
                 <PlayIcon size={18} />
               </IconButton>
             )}
-            <IconButton label="Remove" onClick={() => onRemove(torrent)}>
-              <TrashIcon size={18} />
-            </IconButton>
-            {torrent.totalBytes !== null && torrent.state !== "asking" && (
-              <IconButton label="Settings" onClick={() => onSettings(torrent)}>
-                <DotsThreeVerticalIcon size={18} weight="bold" />
+            {torrent.state !== "moving" && (
+              <IconButton label="Remove" onClick={() => onRemove(torrent)}>
+                <TrashIcon size={18} />
               </IconButton>
             )}
+            {torrent.totalBytes !== null &&
+              !["asking", "moving"].includes(torrent.state) && (
+                <IconButton
+                  label="Settings"
+                  onClick={() => onSettings(torrent)}
+                >
+                  <DotsThreeVerticalIcon size={18} weight="bold" />
+                </IconButton>
+              )}
           </>
         }
       >

@@ -28,6 +28,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         move_torrent,
         reuse_files,
         change_folder,
+        move_files,
         remove_torrent,
         reveal_torrent,
         torrent_options,
@@ -129,6 +130,18 @@ pub async fn change_folder(
 ) -> Result<(), String> {
     state
         .change_folder(&info_hash, &folder)
+        .await
+        .map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn move_files(
+    info_hash: String,
+    folder: PathBuf,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .move_files(&info_hash, &folder)
         .await
         .map_err(to_message)
 }

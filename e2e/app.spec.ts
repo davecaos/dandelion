@@ -110,7 +110,7 @@ test("keeps asking for the download folder if it could not be saved", async ({
   await dialog.getByRole("button", { name: "Use this folder" }).click();
 
   await expect(dialog.getByRole("alert")).toHaveText(
-    "the download folder is not there",
+    "the folder is not there",
   );
   await expect(dialog).toBeVisible();
 });
@@ -676,6 +676,7 @@ test("changes the settings of a torrent", async ({ page }) => {
     torrents: [torrent("show", { kind: "folder" })],
     options: {
       settings: { downloadLimit: null, uploadLimit: null, onlyFiles: null },
+      folder: "/Users/ada/Downloads",
       files: [
         { id: 0, path: "show/1.mkv", bytes: 1024 },
         { id: 1, path: "show/2.mkv", bytes: 2048 },
@@ -706,6 +707,51 @@ test("changes the settings of a torrent", async ({ page }) => {
       },
     ],
   ]);
+});
+
+test("moves a torrent to another folder, and shows it until it is there", async ({
+  page,
+}) => {
+  await openApp(page, {
+    torrents: [torrent("show", { kind: "folder", state: "seeding" })],
+    pickedFolder: "/Users/ada/Movies",
+    moveMs: 5000,
+  });
+  const settings = page.getByRole("button", { name: "Settings" });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+
+  await settings.click();
+  await expect(dialog.getByText("/Users/ada/Downloads")).toBeVisible();
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+  await expect(dialog.getByText("/Users/ada/Movies")).toBeVisible();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.clock.fastForward(1000);
+  await expect(page.getByText("Moving files")).toBeVisible();
+  await expect(settings).toBeHidden();
+  await page.clock.fastForward(4000);
+  await expect(page.getByText("Seeding")).toBeVisible();
+
+  const moves = (await calls(page)).filter(([name]) => name === "move_files");
+  expect(moves).toEqual([
+    ["move_files", { infoHash: "show", folder: "/Users/ada/Movies" }],
+  ]);
+});
+
+test("shows why the files of a torrent could not be moved", async ({ page }) => {
+  await openApp(page, {
+    torrents: [torrent("show", { kind: "folder" })],
+    pickedFolder: "/Volumes/gone",
+  });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+
+  await page.getByRole("button", { name: "Settings" }).click();
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+  await dialog.getByRole("button", { name: "Save" }).click();
+
+  await expect(page.getByRole("alert")).toContainText("the folder is not there");
+  await expect(page.getByText("Downloading")).toBeVisible();
 });
 
 test("changes the preferences by dragging over the schedule", async ({

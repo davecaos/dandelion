@@ -15,6 +15,7 @@ import {
   cancelAfterDownloads,
   changeFolder,
   listTorrents,
+  moveFiles,
   moveTorrent,
   pauseTorrent,
   removeTorrent,
@@ -367,12 +368,17 @@ function App() {
         >
           <SettingsForm
             options={editing.options}
+            onChooseFolder={chooseFolder}
             onCancel={() => setEditing(null)}
-            onSave={(settings) => {
+            onSave={(settings, folder) => {
+              const { infoHash } = editing.torrent;
               setEditing(null);
-              run(() =>
-                updateTorrentSettings(editing.torrent.infoHash, settings),
-              );
+              run(async () => {
+                await updateTorrentSettings(infoHash, settings);
+                if (folder !== editing.options.folder) {
+                  await moveFiles(infoHash, folder);
+                }
+              });
             }}
           />
         </Dialog>

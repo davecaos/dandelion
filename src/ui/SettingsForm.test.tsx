@@ -27,8 +27,10 @@ function renderForm(
           onlyFiles: null,
           ...settings,
         },
+        folder: "/Users/ada/Downloads",
         files,
       }}
+      onChooseFolder={(_, onChosen) => onChosen("/Users/ada/Movies")}
       onCancel={onCancel}
       onSave={onSave}
     />,
@@ -59,11 +61,24 @@ test("shows limits in KiB/s and saves them in bytes per second", async () => {
   await user.type(limit("Upload limit"), "32");
   await user.click(save());
 
-  expect(onSave).toHaveBeenCalledExactlyOnceWith({
-    downloadLimit: null,
-    uploadLimit: 32 * 1024,
-    onlyFiles: null,
-  });
+  expect(onSave).toHaveBeenCalledExactlyOnceWith(
+    {
+      downloadLimit: null,
+      uploadLimit: 32 * 1024,
+      onlyFiles: null,
+    },
+    "/Users/ada/Downloads",
+  );
+});
+
+test("saves the chosen folder", async () => {
+  const { user, onSave } = renderForm();
+
+  await user.click(screen.getByRole("button", { name: "Change folder" }));
+  expect(screen.getByText("/Users/ada/Movies")).toBeDefined();
+  await user.click(save());
+
+  expect(onSave.mock.lastCall?.[1]).toBe("/Users/ada/Movies");
 });
 
 test("does not save a limit lower than 16 KiB/s", async () => {

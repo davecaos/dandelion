@@ -10,6 +10,7 @@ use diesel::sqlite::Sqlite;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
 use crate::automation::AppSettings;
+use crate::resume::Resume;
 use crate::schema::{app_settings, torrent_settings, torrents};
 use crate::settings::TorrentSettings;
 
@@ -30,6 +31,8 @@ pub struct StoredTorrent {
     pub link: Option<String>,
     /// Whether it was loaded before. Until then, the files in its folder are not its own.
     pub started: bool,
+    /// Whether it uses files that were there before it, which the user can need for something else.
+    pub reused: bool,
 }
 
 pub struct Db {
@@ -60,6 +63,7 @@ impl Db {
                 torrents::folder.eq(&torrent.folder),
                 torrents::link.eq(&torrent.link),
                 torrents::started.eq(torrent.started),
+                torrents::reused.eq(torrent.reused),
                 torrents::position.eq(last.map_or(0, |last| last + 1)),
             ))
             .execute(conn)
@@ -108,6 +112,13 @@ impl Db {
     pub fn set_started(&self, info_hash: &str, started: bool) -> anyhow::Result<()> {
         let rows = diesel::update(torrents::table.find(info_hash))
             .set(torrents::started.eq(started))
+            .execute(&mut *self.conn());
+        ensure_updated(info_hash, rows)
+    }
+
+    pub fn set_reused(&self, info_hash: &str, reused: bool) -> anyhow::Result<()> {
+        let rows = diesel::update(torrents::table.find(info_hash))
+            .set(torrents::reused.eq(reused))
             .execute(&mut *self.conn());
         ensure_updated(info_hash, rows)
     }
@@ -184,6 +195,32 @@ impl Db {
             .execute(&mut *self.conn())
             .with_context(|| format!("saving the settings of {info_hash}"))?;
         Ok(())
+    }
+
+    /// The progress of a torrent when it was last saved, or `None` if its files have to be checked.
+    pub fn resume(&self, info_hash: &str) -> anyhow::Result<Option<Resume>> {
+        let reading = || format!("reading the progress of {info_hash}");
+        let saved: (Option<Vec<u8>>, Option<String>) = torrents::table
+            .find(info_hash)
+            .select((torrents::pieces, torrents::file_stamps))
+            .first(&mut *self.conn())
+            .with_context(reading)?;
+        let (Some(pieces), Some(json)) = saved else {
+            return Ok(None);
+        };
+        let stamps = serde_json::from_str(&json).with_context(reading)?;
+        Ok(Some(Resume { pieces, stamps }))
+    }
+
+    pub fn set_resume(&self, info_hash: &str, resume: Option<&Resume>) -> anyhow::Result<()> {
+        let stamps = resume.map(|resume| serde_json::to_string(&resume.stamps));
+        let rows = diesel::update(torrents::table.find(info_hash))
+            .set((
+                torrents::pieces.eq(resume.map(|resume| &resume.pieces)),
+                torrents::file_stamps.eq(stamps.transpose()?),
+            ))
+            .execute(&mut *self.conn());
+        ensure_updated(info_hash, rows)
     }
 
     pub fn delete(&self, info_hash: &str) -> anyhow::Result<()> {
@@ -263,6 +300,7 @@ mod tests {
 
     use super::*;
     use crate::automation::{AfterDownloads, SlotMode};
+    use crate::resume::stamps;
 
     fn memory_db() -> Db {
         Db::open(Path::new(":memory:")).unwrap()
@@ -277,6 +315,7 @@ mod tests {
             folder: None,
             link: None,
             started: true,
+            reused: true,
         }
     }
 
@@ -379,19 +418,45 @@ mod tests {
     }
 
     #[test]
-    fn stores_whether_a_torrent_was_started() {
+    fn stores_whether_a_torrent_was_started_and_reused_files() {
         let db = memory_db();
         let waiting = StoredTorrent {
             started: false,
+            reused: false,
             ..torrent("aaaa")
         };
         db.insert(&waiting, b"file").unwrap();
         assert_eq!(db.list().unwrap(), [waiting]);
 
         db.set_started("aaaa", true).unwrap();
+        assert!(!db.torrent("aaaa").unwrap().reused);
+        db.set_reused("aaaa", true).unwrap();
 
         assert_eq!(db.list().unwrap(), [torrent("aaaa")]);
         assert!(db.set_started("bbbb", true).is_err());
+        assert!(db.set_reused("bbbb", true).is_err());
+    }
+
+    #[test]
+    fn stores_the_progress_of_a_torrent_until_it_is_cleared() {
+        let dir = TempDir::new("progress");
+        let file = dir.0.join("1.mkv");
+        std::fs::write(&file, "one").unwrap();
+        let resume = || Resume {
+            pieces: vec![0b1010_0000],
+            stamps: stamps(&[file.clone(), dir.0.join("missing.mkv")]).unwrap(),
+        };
+        let db = memory_db();
+        db.insert(&torrent("aaaa"), b"file").unwrap();
+        assert_eq!(db.resume("aaaa").unwrap(), None);
+
+        db.set_resume("aaaa", Some(&resume())).unwrap();
+        assert_eq!(db.resume("aaaa").unwrap(), Some(resume()));
+
+        db.set_resume("aaaa", None).unwrap();
+        assert_eq!(db.resume("aaaa").unwrap(), None);
+        assert!(db.set_resume("bbbb", None).is_err());
+        assert!(db.resume("bbbb").is_err());
     }
 
     #[test]
@@ -654,6 +719,9 @@ mod tests {
                 folder TEXT,
                 link TEXT,
                 started INTEGER NOT NULL DEFAULT 1,
+                pieces BLOB,
+                file_stamps TEXT,
+                reused INTEGER NOT NULL DEFAULT 1,
                 comment TEXT
             );
             INSERT INTO new_torrents SELECT *, NULL FROM torrents;
