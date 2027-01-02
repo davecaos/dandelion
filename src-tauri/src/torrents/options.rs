@@ -333,4 +333,25 @@ mod tests {
             assert_eq!(names(&album.folder), [first]);
         });
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn tells_windows_to_hide_the_folder() {
+        use std::os::windows::fs::MetadataExt;
+
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN;
+
+        use crate::adapters::storage::hidden_folder;
+
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("attribute").await;
+            let state = offline_state(&show.dir).await;
+            let album = Album::new(&state, &show.dir).await;
+            album.hide_second().await;
+
+            let hidden = album.folder.join(hidden_folder(&album.info_hash));
+            let attributes = hidden.metadata().unwrap().file_attributes();
+            assert_ne!(attributes & FILE_ATTRIBUTE_HIDDEN, 0);
+        });
+    }
 }

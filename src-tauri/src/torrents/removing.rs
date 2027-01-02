@@ -1,12 +1,18 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context};
 use librqbit::ManagedTorrent;
 
-use super::files::{chosen_folder, own_files};
+use super::files::{chosen_folder, own_files, to_text};
 use super::AppState;
 use crate::adapters::discard;
 use crate::adapters::storage;
+
+/// Whether the folder that was chosen for a torrent is there, by its `hidden` one. Only torrents with
+/// several files hide some, and those have a folder of their own inside the one that was chosen.
+fn is_disk_there(hidden: &Path) -> bool {
+    hidden.ancestors().nth(2).is_some_and(Path::is_dir)
+}
 
 impl AppState {
     pub async fn remove(&self, info_hash: &str, delete_files: bool) -> anyhow::Result<()> {
@@ -44,13 +50,45 @@ impl AppState {
             );
             return Ok(());
         }
-        let hidden = folder.map(|folder| folder.join(storage::hidden_folder(info_hash)));
-        if let Some(hidden) = hidden.filter(|hidden| storage::is_there(hidden)) {
-            (self.discard)(&hidden).with_context(|| {
-                let hidden = hidden.display();
-                format!("the torrent was removed, but {hidden} could not be moved to the Trash")
-            })?;
+        let Some(folder) = folder else {
+            return Ok(());
+        };
+        let hidden = folder.join(storage::hidden_folder(info_hash));
+        let discarded = if storage::is_there(&hidden) {
+            (self.discard)(&hidden)
+        } else if is_disk_there(&hidden) {
+            Ok(())
+        } else {
+            to_text(&hidden).and_then(|hidden| self.db.add_leftover(&hidden))
+        };
+        discarded.with_context(|| {
+            let hidden = hidden.display();
+            format!("the torrent was removed, but {hidden} could not be moved to the Trash")
+        })
+    }
+
+    /// Gets rid of what was hidden of the torrents that were removed while their disk was not
+    /// connected, if it is now. The caller has to hold `changing`.
+    pub(super) fn discard_leftovers(&self) -> anyhow::Result<()> {
+        let mut failures = Vec::new();
+        for leftover in self.db.leftovers()? {
+            let hidden = Path::new(&leftover);
+            if !is_disk_there(hidden) {
+                continue;
+            }
+            if storage::is_there(hidden) {
+                if let Err(error) = (self.discard)(hidden) {
+                    failures.push(format!("{leftover}: {error:#}"));
+                }
+            }
+            // Also if it failed, so that it is not tried again every second.
+            self.db.forget_leftover(&leftover)?;
         }
+        ensure!(
+            failures.is_empty(),
+            "these folders of torrents that were removed could not be moved to the Trash: {}",
+            failures.join(", ")
+        );
         Ok(())
     }
 
@@ -75,8 +113,13 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+    use std::time::Instant;
+
     use crate::adapters::db::StoredTorrent;
+    use crate::adapters::storage::hidden_folder;
     use crate::domain::automation::Slot;
+    use crate::domain::settings::TorrentSettings;
     use crate::torrents::test_support::{offline_state, stored, tick, write_torrent, Show, PIECE};
     use crate::torrents::{to_message, Start, TorrentState};
 
@@ -188,6 +231,105 @@ mod tests {
             assert_eq!(state.list(Slot::now()).unwrap().len(), 1);
             state.remove(&info_hash, false).await.unwrap();
             assert!(state.list(Slot::now()).unwrap().is_empty());
+        });
+    }
+
+    /// Removes the torrent while its disk is not connected, and connects it afterwards. Returns the
+    /// hidden folder, which has a part of the second file.
+    async fn remove_unplugged(show: &Show) -> PathBuf {
+        let Show {
+            state, info_hash, ..
+        } = show;
+        let folder = show.dir.join("disk/show");
+        state.unload(&show.handle()).await.unwrap();
+        state.db.set_folder(info_hash, folder.to_str()).unwrap();
+        assert!(state.load(info_hash, Start::default()).await.is_err());
+
+        state.remove(info_hash, false).await.unwrap();
+        tick(state).await;
+
+        let hidden = folder.join(hidden_folder(info_hash));
+        std::fs::create_dir_all(&hidden).unwrap();
+        std::fs::write(hidden.join("1"), "part").unwrap();
+        hidden
+    }
+
+    #[test]
+    fn deletes_the_hidden_files_of_a_removed_torrent_when_its_disk_is_back() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("leftover").await;
+            let hidden = remove_unplugged(&show).await;
+            let mine = hidden.with_file_name("1.mkv");
+            std::fs::write(&mine, "mine").unwrap();
+
+            tick(&show.state).await;
+
+            assert!(!hidden.exists());
+            assert!(mine.exists());
+            assert_eq!(show.state.db.leftovers().unwrap(), [""; 0]);
+            let status = show.state.automation_status(Instant::now()).unwrap();
+            assert_eq!(status.failure, None);
+        });
+    }
+
+    #[test]
+    fn tells_once_that_the_hidden_files_of_a_removed_torrent_could_not_be_deleted() {
+        tauri::async_runtime::block_on(async {
+            let mut show = Show::new("leftover-fails").await;
+            show.state.discard = |_| anyhow::bail!("there is no Trash");
+            let hidden = remove_unplugged(&show).await;
+            let failure = async || {
+                tick(&show.state).await;
+                let status = show.state.automation_status(Instant::now());
+                status.unwrap().failure
+            };
+
+            let error = failure().await.unwrap();
+
+            assert!(error.contains(hidden.to_str().unwrap()), "{error}");
+            assert!(error.contains("there is no Trash"), "{error}");
+            assert_eq!(failure().await, None);
+            assert!(hidden.exists());
+        });
+    }
+
+    #[test]
+    fn forgets_a_torrent_without_hidden_files_when_its_disk_is_back() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("leftover-none").await;
+            let hidden = remove_unplugged(&show).await;
+            std::fs::remove_dir_all(hidden.parent().unwrap()).unwrap();
+            assert_eq!(show.state.db.leftovers().unwrap().len(), 1);
+
+            tick(&show.state).await;
+
+            assert_eq!(show.state.db.leftovers().unwrap(), [""; 0]);
+        });
+    }
+
+    #[test]
+    fn keeps_the_hidden_files_of_a_torrent_that_was_added_again() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("leftover-again").await;
+            let Show {
+                state, info_hash, ..
+            } = &show;
+            let hidden = remove_unplugged(&show).await;
+
+            state.set_download_folder(show.dir.join("disk")).unwrap();
+            state
+                .add(show.torrent_path.to_str().unwrap())
+                .await
+                .unwrap();
+            show.handle().wait_until_initialized().await.unwrap();
+            let settings = TorrentSettings {
+                only_files: Some(vec![0]),
+                ..Default::default()
+            };
+            state.update_settings(info_hash, settings).await.unwrap();
+            tick(state).await;
+
+            assert!(hidden.join("1").exists());
         });
     }
 }

@@ -86,6 +86,9 @@ impl AppState {
     /// the downloads. It has to be called every second.
     pub async fn tick(&self, slot: Slot, now: Instant) -> anyhow::Result<Tick> {
         let _changing = self.changing.lock().await;
+        if let Err(error) = self.discard_leftovers() {
+            self.report(error);
+        }
         let settings = self.db.app_settings()?;
         let arranged = self.arrange(&settings, slot, now).await?;
         let mut batch = self.batch();

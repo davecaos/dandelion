@@ -29,3 +29,9 @@ diesel::table! {
         settings -> Text,
     }
 }
+
+diesel::table! {
+    leftovers (folder) {
+        folder -> Text,
+    }
+}

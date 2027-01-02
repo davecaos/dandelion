@@ -41,7 +41,7 @@ auto-launch = "0.6.1"
 tauri = { version = "=2.13.1", features = ["test"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Security", "Win32_System_Power", "Win32_System_Threading"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_Threading"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }

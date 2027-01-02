@@ -16,7 +16,7 @@ use super::files::{chosen_folder, chosen_for, locations, to_text};
 use super::{AppState, MissingFolder, Start, Unloaded};
 use crate::adapters::db::StoredTorrent;
 use crate::adapters::resume::{self, Resume, Stamp};
-use crate::adapters::storage::{Factory, Files};
+use crate::adapters::storage::{self, Factory, Files};
 use crate::domain::settings::TorrentSettings;
 
 fn delete_if_empty(file: &Path) -> anyhow::Result<()> {
@@ -126,6 +126,9 @@ impl AppState {
         if start.reuse {
             self.db.set_reused(info_hash, true)?;
         }
+        // From here on, this torrent uses it.
+        let hidden = folder.join(storage::hidden_folder(info_hash));
+        self.db.forget_leftover(&to_text(&hidden)?)?;
         let torrent = AddTorrent::from_bytes(torrent_file);
         if let Err(error) = self.session.add_torrent(torrent, Some(options)).await {
             let restored = self.db.set_started(info_hash, stored.started);
@@ -140,6 +143,9 @@ impl AppState {
             }
             return Err(error);
         }
+        // It fails if there is no hidden file, or in a disk that cannot do it, where the folder shows.
+        #[cfg(windows)]
+        let _ = files.hide_folder();
         Ok(())
     }
 

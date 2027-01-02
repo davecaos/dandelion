@@ -10,7 +10,7 @@ use diesel::sqlite::Sqlite;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
 use crate::adapters::resume::Resume;
-use crate::adapters::schema::{app_settings, torrent_settings, torrents};
+use crate::adapters::schema::{app_settings, leftovers, torrent_settings, torrents};
 use crate::domain::automation::AppSettings;
 use crate::domain::settings::TorrentSettings;
 
@@ -228,6 +228,31 @@ impl Db {
             .execute(&mut *self.conn())
             .with_context(|| format!("deleting torrent {info_hash}"))?;
         ensure!(deleted == 1, "torrent {info_hash} is not in the database");
+        Ok(())
+    }
+
+    /// The hidden folders of the torrents that were removed while their disk was not connected.
+    pub fn leftovers(&self) -> anyhow::Result<Vec<String>> {
+        leftovers::table
+            .select(leftovers::folder)
+            .load(&mut *self.conn())
+            .context("reading the leftovers table")
+    }
+
+    pub fn add_leftover(&self, folder: &str) -> anyhow::Result<()> {
+        diesel::insert_into(leftovers::table)
+            .values(leftovers::folder.eq(folder))
+            .on_conflict_do_nothing()
+            .execute(&mut *self.conn())
+            .with_context(|| format!("saving the leftover {folder}"))?;
+        Ok(())
+    }
+
+    /// Does nothing if it is not one.
+    pub fn forget_leftover(&self, folder: &str) -> anyhow::Result<()> {
+        diesel::delete(leftovers::table.find(folder))
+            .execute(&mut *self.conn())
+            .with_context(|| format!("forgetting the leftover {folder}"))?;
         Ok(())
     }
 
@@ -551,6 +576,19 @@ mod tests {
 
         assert_eq!(db.settings("aaaa").unwrap(), TorrentSettings::default());
         assert!(db.set_settings("bbbb", &settings).is_err());
+    }
+
+    #[test]
+    fn stores_each_leftover_until_it_is_forgotten() {
+        let db = memory_db();
+        for folder in ["/disk/a", "/disk/b", "/disk/a"] {
+            db.add_leftover(folder).unwrap();
+        }
+        assert_eq!(db.leftovers().unwrap(), ["/disk/a", "/disk/b"]);
+
+        db.forget_leftover("/disk/a").unwrap();
+        db.forget_leftover("/disk/c").unwrap();
+        assert_eq!(db.leftovers().unwrap(), ["/disk/b"]);
     }
 
     #[test]

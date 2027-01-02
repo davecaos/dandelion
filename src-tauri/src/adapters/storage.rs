@@ -1,5 +1,7 @@
 use std::any::TypeId;
 use std::fs;
+#[cfg(windows)]
+use std::io;
 use std::io::IoSlice;
 use std::path::{Path, PathBuf};
 
@@ -66,6 +68,23 @@ impl Files<'_> {
     /// Only if it is empty.
     pub fn remove_hidden_folder(&self) {
         let _ = fs::remove_dir(self.folder.join(hidden_folder(self.info_hash)));
+    }
+
+    /// The other systems hide it because its name starts with a dot.
+    #[cfg(windows)]
+    pub fn hide_folder(&self) -> io::Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN};
+
+        let folder = self.folder.join(hidden_folder(self.info_hash));
+        let attributes = folder.metadata()?.file_attributes() | FILE_ATTRIBUTE_HIDDEN;
+        let path: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: the path ends in null.
+        if unsafe { SetFileAttributesW(path.as_ptr(), attributes) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
     }
 
     /// Hides the files that were chosen and are not now, except those that are complete.

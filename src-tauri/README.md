@@ -100,6 +100,10 @@ The app waits three seconds for `close`, which saves every torrent before it wai
 
 A piece can have the end of a file that is chosen and the start of one that is not, and librqbit needs somewhere to write both. `Factory` in `storage.rs` gives it another place for the files that are not chosen: `.dandelion-<info hash>/<number>`, in the folder of the torrent. They go back to their place when they are chosen, and `update_settings` refuses it if another file is there. When a file is not chosen any more, it is hidden only if it is not complete, the `reused` column is false and the torrent shares no file with another one, because the files that the user already had, or that another torrent uses, must not disappear. That column is true for the torrents added before it existed.
 
+Windows does not hide a folder because of its name, so `load` also sets its hidden attribute there.
+
+If the disk is not connected when a torrent is removed, `remove` writes the hidden folder in the `leftovers` table. `tick` moves it to the Trash when the disk is back, and tries only once. `load` takes it off the table if the same torrent was added again and uses it.
+
 ### Magnet links
 
 `add_link` only saves a magnet link, in the `link` column, so it answers at once. `follow_search` then looks for its files in the background, as long as it takes. When another peer sends their list, `store_found` puts the `.torrent` file in the place of the link, and the torrent is loaded like any other. `searches` has the searches that are running, which start again with the app.
@@ -178,7 +182,7 @@ The app's own commands need no entry in `capabilities/`. A plugin function calle
 - **Errors:** return them with `?`, and add `.with_context(...)` saying what was being done. The user reads that text. Use `ensure!` and `bail!` for rules that are not met.
 - **Data from the UI is not trusted.** Check it before saving it, as `TorrentSettings::validate` does.
 - **Types sent to the UI** derive `Serialize` with `#[serde(rename_all = "camelCase")]`, and have a matching type in `api.ts`.
-- **Only delete the user's files when they ask for it.** `remove_torrent` takes the answer from the UI as `delete_files`. Always pass `false` to `Session::delete`. They go to the Trash, and a file that cannot be moved there stays where it is. The folder of the files that are not chosen goes there even if `delete_files` is false or the torrent is not loaded, because the user cannot see it. The only files deleted for good are the old ones of a move to another disk, once every copy is done and if none of them changed meanwhile.
+- **Only delete the user's files when they ask for it.** `remove_torrent` takes the answer from the UI as `delete_files`. Always pass `false` to `Session::delete`. They go to the Trash, and a file that cannot be moved there stays where it is. The folder of the files that are not chosen goes there even if `delete_files` is false or the torrent is not loaded, because the user cannot see it. If its disk is not connected, it goes when it is back. The only files deleted for good are the old ones of a move to another disk, once every copy is done and if none of them changed meanwhile.
 - **A link opened from another app is not added by itself**, because any web page can open one. `open_link` keeps it until the UI asks for it with `take_link`, and the user decides.
 - **Never open a downloaded file.** `reveal_torrent` only shows it in its folder, because a torrent can contain a program.
 
