@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef } from "react";
 import type { KeyboardEvent, ReactNode, SyntheticEvent } from "react";
+import { useEffect, useId, useRef } from "react";
 
 interface Props {
   title: string;

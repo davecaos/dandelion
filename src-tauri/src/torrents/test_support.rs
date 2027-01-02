@@ -83,13 +83,14 @@ pub(crate) async fn offline_state(download_dir: &Path) -> AppState {
         discard: delete,
         rename: |from, to| fs::rename(from, to),
         copy: Relocation::copy,
-        opened_link: Mutex::default(),
+        opened_links: Mutex::default(),
         changing: async_runtime::Mutex::default(),
         relocating: async_runtime::RwLock::default(),
         closing: Arc::default(),
         queue: Mutex::default(),
         batch: Mutex::default(),
-        failure: Mutex::default(),
+        seeding: Mutex::default(),
+        failures: Mutex::default(),
     }
 }
 

@@ -11,6 +11,8 @@ const TORRENT: Torrent = {
   state: "downloading",
   totalBytes: 4096,
   progressBytes: 1024,
+  uploadedBytes: 0,
+  ratio: 0,
   downloadSpeed: 2048,
   uploadSpeed: 512,
   peers: 1,
@@ -28,6 +30,7 @@ function renderTorrent(changes: Partial<Torrent> = {}) {
     onPause: vi.fn(),
     onResume: vi.fn(),
     onRemove: vi.fn(),
+    onDetails: vi.fn(),
     onSettings: vi.fn(),
     onMove: vi.fn(),
   };
@@ -49,6 +52,12 @@ test("shows the progress of a download", () => {
   ]) {
     expect(screen.getByText(text)).toBeDefined();
   }
+});
+
+test("shows share ratio while seeding or after uploading", () => {
+  renderTorrent({ state: "seeding", uploadedBytes: 6144, ratio: 1.5 });
+
+  expect(screen.getByText("Ratio 1.50")).toBeDefined();
 });
 
 test("hides speeds, peers and time left while paused", () => {
@@ -98,11 +107,13 @@ test("shows how much is copied while moving the files", () => {
   expect(screen.getByText("1.0 KiB of 4.0 KiB")).toBeDefined();
 });
 
-test("shows what went wrong with a torrent", () => {
+test("shows what went wrong with a torrent in danger color", () => {
   renderTorrent({ state: "error", error: "disk is full" });
 
   expect(screen.getByText("Error")).toBeDefined();
   expect(screen.getByText("disk is full")).toBeDefined();
+  const bar = screen.getByRole("progressbar");
+  expect(bar.className).toContain("text-danger");
 });
 
 test("shows an empty torrent at 0%", () => {
@@ -112,13 +123,13 @@ test("shows an empty torrent at 0%", () => {
 });
 
 test.each<[TorrentState, string[], Partial<Torrent>?]>([
-  ["downloading", ["Pause", "Remove", "Settings"]],
-  ["seeding", ["Pause", "Remove", "Settings"]],
-  ["scheduled", ["Pause", "Remove", "Settings"]],
-  ["queued", ["Pause", "Remove", "Settings"]],
-  ["paused", ["Resume", "Remove", "Settings"]],
-  ["checking", ["Remove", "Settings"]],
-  ["error", ["Remove", "Settings"]],
+  ["downloading", ["Pause", "Remove", "Details", "Settings"]],
+  ["seeding", ["Pause", "Remove", "Details", "Settings"]],
+  ["scheduled", ["Pause", "Remove", "Details", "Settings"]],
+  ["queued", ["Pause", "Remove", "Details", "Settings"]],
+  ["paused", ["Resume", "Remove", "Details", "Settings"]],
+  ["checking", ["Remove", "Details", "Settings"]],
+  ["error", ["Remove", "Details", "Settings"]],
   ["asking", ["Remove"]],
   ["moving", []],
   ["searching", ["Remove"], { totalBytes: null }],
@@ -136,6 +147,7 @@ test.each([
   ["Pause", "downloading", "onPause"],
   ["Resume", "paused", "onResume"],
   ["Remove", "downloading", "onRemove"],
+  ["Details", "downloading", "onDetails"],
   ["Settings", "downloading", "onSettings"],
   [/debian\.iso/, "downloading", "onReveal"],
   [/debian\.iso/, "asking", "onAsk"],

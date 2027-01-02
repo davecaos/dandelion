@@ -27,7 +27,7 @@ There are no installers for Windows or Linux yet, but you can [build the app](#b
 
 ## Features
 
-- Add one or more `.torrent` files from a file dialog.
+- Add one or more `.torrent` files from a file dialog, by dragging and dropping them onto the window, or by opening `.torrent` files from the system.
 - Choose where torrents are downloaded. Dandelion asks the first time it opens, suggests the Downloads folder of the system, and lets you change it in the preferences.
 - Paste a magnet link, an info hash or the address of a `.torrent` file at the top of the window, and press Enter or the + button. If the link asks for only some of the files, only those are downloaded.
 - A magnet link goes to the list at once. Dandelion looks for its files until another peer sends their list, and goes on looking after a restart.
@@ -35,12 +35,17 @@ There are no installers for Windows or Linux yet, but you can [build the app](#b
 - Click a magnet link in the browser to open Dandelion with the link ready to add.
 - A download queue: the torrents at the top of the list go first, three at a time, and the others wait. You can change that number or remove the limit in the preferences. A download that receives nothing for a minute stops counting, so it does not hold back the next one.
 - Drag a torrent up or down to change its priority, or press Alt with the up or down arrow.
-- A live list with progress, state (searching, waiting for your answer, checking files, downloading, seeding, waiting for schedule, queued, paused, moving files or error), size, download and upload speed, connected peers and time left.
+- A live list with progress, state (searching, waiting for your answer, checking files, downloading, seeding, waiting for schedule, queued, paused, moving files or error), size, download and upload speed, share ratio, connected peers and time left.
+- Search and filter torrents by name or status (`All`, `Downloading`, `Seeding`, `Paused`, `Attention`), with aggregate download/upload speeds and **Pause all** / **Resume all** controls in the status bar.
+- Inspect any torrent's details: overview, per-file download progress, trackers and peers list, copy info hash or magnet link, and force a full piece recheck.
 - An icon on each torrent for the type of file it is: folder, video, audio, image, document, archive or disk image.
 - Click a torrent to show its files in the folder they download to. A torrent that is waiting for your answer asks again instead.
 - Pause, resume and remove a torrent. Removing asks whether to move the downloaded files to the Trash too.
 - Settings for each torrent: a download limit, an upload limit, the folder its files are in and which files to download. Changing the folder moves the files.
-- A weekly schedule for all torrents: for each hour, download and seed, only download, only seed, or neither. Turning it off keeps the hours you chose.
+- Global download/upload speed limits, seeding limits (stop seeding at share ratio or after a set time), and network settings (listen port, UPnP, DHT, and VPN network interface binding).
+- A weekly schedule for all torrents: for each hour, full speed (`Active`), reduced speed (`Slow`, with separate alt speed limits), only download, only seed, or neither. Turning it off keeps the hours you chose.
+- System tray integration: optionally keep Dandelion running in the tray when closing the window, with live speed tooltips and Pause All / Resume All / Quit actions, plus desktop completion notifications and Dock/taskbar progress bar.
+- Global keyboard shortcuts: `Cmd/Ctrl+O` to add `.torrent` files, `Cmd/Ctrl+F` to focus search, `Cmd/Ctrl+,` to open preferences, and `Cmd/Ctrl+V` to paste a link.
 - Dandelion can open when you log in, so the downloads and the schedule go on after a restart. You turn it on in the preferences. On a Mac it needs macOS 13 or newer.
 - When the downloads finish, Dandelion can quit, put the computer to sleep or shut it down. It gives you a minute to cancel.
 - The computer does not go to sleep on its own while something is downloading or being moved to another disk. The screen can still turn off.
@@ -75,10 +80,11 @@ npm run tauri dev
 ## Tests
 
 ```sh
+npm run lint                    # Biome linter and formatter check
 npm test                        # UI unit tests, with Vitest
 npx playwright install webkit   # once, before the first npm run test:e2e
 npm run test:e2e                # the whole UI in WebKit, with Playwright
-cd src-tauri && cargo test      # Rust tests, and the commands the UI calls
+cd src-tauri && cargo test      # Rust tests, TS type verification, and IPC commands
 ```
 
 The UI tests need Node.js 22.22.2 or newer 22.x, or 24.15 or newer. The Playwright tests replace the Rust side with a fake one, so they download nothing.

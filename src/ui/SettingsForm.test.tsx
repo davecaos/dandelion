@@ -5,9 +5,9 @@ import type { TorrentFile, TorrentSettings } from "../api";
 import SettingsForm from "./SettingsForm";
 
 const FILES: TorrentFile[] = [
-  { id: 0, path: "show/1.mkv", bytes: 1024 },
-  { id: 1, path: "show/2.mkv", bytes: 2048 },
-  { id: 2, path: "show/3.mkv", bytes: 4096 },
+  { id: 0, path: "show/1.mkv", bytes: 1024, downloadedBytes: 1024 },
+  { id: 1, path: "show/2.mkv", bytes: 2048, downloadedBytes: 1024 },
+  { id: 2, path: "show/3.mkv", bytes: 4096, downloadedBytes: 0 },
 ];
 
 afterEach(cleanup);

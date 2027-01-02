@@ -14,7 +14,8 @@ function Row({ icon, title, tooltip, onClick, actions, children }: Props) {
   return (
     <div className="group relative">
       <button
-        className="w-full gap-3.5 py-3 pr-38 pl-4 text-left font-normal group-hover:border-transparent group-hover:bg-neutral-500/25 focus-visible:border-accent"
+        type="button"
+        className="w-full gap-3.5 py-3 pr-46 pl-4 text-left font-normal group-hover:border-transparent group-hover:bg-neutral-500/25 focus-visible:border-accent"
         onClick={onClick}
         title={tooltip}
       >

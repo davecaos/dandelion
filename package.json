@@ -7,8 +7,11 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "lint": "biome check src e2e",
+    "format": "biome format --write src e2e",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "test:e2e:chromium": "PLAYWRIGHT_CHROMIUM=1 playwright test",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
     "tauri": "tauri"
@@ -22,6 +25,7 @@
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.12",
     "@playwright/test": "^1.66.1",
     "@storybook/addon-docs": "^11.1.2",
     "@storybook/react-vite": "^11.1.2",

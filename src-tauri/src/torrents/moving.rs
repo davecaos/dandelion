@@ -178,7 +178,6 @@ mod tests {
     use crate::domain::automation::{Slot, SlotMode, Step};
     use crate::domain::file_kind::FileKind;
     use crate::domain::settings::TorrentSettings;
-    use crate::torrents::arranging::Tick;
     use crate::torrents::test_support::{
         add_over_its_files, change_unnoticed, names, restart, schedule, tick, write_torrent, Show,
         PIECE,
@@ -360,11 +359,9 @@ mod tests {
                 std::fs::write(show.dir.join("movie.mkv"), movie).unwrap();
                 restart(state, &movie_hash).await;
                 let now = Instant::now();
-                let waiting = Tick {
-                    step: Step::Wait,
-                    keep_awake: true,
-                };
-                assert_eq!(state.tick(Slot::now(), now).await.unwrap(), waiting);
+                let tick_now = state.tick(Slot::now(), now).await.unwrap();
+                assert_eq!(tick_now.step, Step::Wait);
+                assert!(tick_now.keep_awake);
                 assert!(state.remove(info_hash, false).await.is_err());
                 SEEN.store(true, Ordering::Relaxed);
             };

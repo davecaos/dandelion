@@ -5,6 +5,7 @@ import type {
   InstallerInfo,
   SlotMode,
   Torrent,
+  TorrentDetails,
   TorrentOptions,
 } from "../src/api";
 
@@ -37,6 +38,7 @@ export interface Backend {
   /** The torrent that is added. */
   added: Torrent;
   options: TorrentOptions;
+  details: TorrentDetails | null;
   settings: AppSettings;
   opensAtLogin: boolean | null;
   /** Why the system does not tell whether the app opens at login. */
@@ -54,6 +56,8 @@ export function torrent(name: string, changes: Partial<Torrent> = {}): Torrent {
     state: "downloading",
     totalBytes: 4096,
     progressBytes: 1024,
+    uploadedBytes: 0,
+    ratio: 0,
     downloadSpeed: 0,
     uploadSpeed: 0,
     peers: 0,
@@ -75,6 +79,18 @@ export function firstRun(): AppSettings {
     schedule: week("active"),
     maxDownloads: 3,
     downloadFolder: null,
+    globalDownloadLimit: null,
+    globalUploadLimit: null,
+    altDownloadLimit: null,
+    altUploadLimit: null,
+    maxSeedRatio: null,
+    maxSeedMinutes: null,
+    minimizeToTray: false,
+    notifyOnComplete: true,
+    listenPort: null,
+    enableUpnp: true,
+    enableDht: true,
+    bindInterface: null,
   };
 }
 
@@ -92,6 +108,7 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
       moveMs,
       openedLink,
       options,
+      details,
       settings,
       opensAtLogin,
       loginReadError,
@@ -127,7 +144,9 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
         },
         list_torrents: () => structuredClone(torrents),
         "plugin:dialog|open": ({ options }) =>
-          (options as { directory?: boolean }).directory ? pickedFolder : picked,
+          (options as { directory?: boolean }).directory
+            ? pickedFolder
+            : picked,
         "plugin:path|resolve_directory": () => "/Users/ada/Downloads",
         add_torrent: ({ path }) => {
           if (path !== "/tmp/good.torrent") {
@@ -155,6 +174,27 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
         },
         resume_torrent: (args) => {
           find(args).state = "downloading";
+        },
+        pause_all: () => {
+          for (const item of torrents) {
+            if (
+              ["downloading", "seeding", "queued", "scheduled"].includes(
+                item.state,
+              )
+            ) {
+              item.state = "paused";
+            }
+          }
+        },
+        resume_all: () => {
+          for (const item of torrents) {
+            if (item.state === "paused") {
+              item.state = "downloading";
+            }
+          }
+        },
+        recheck_torrent: (args) => {
+          find(args).state = "checking";
         },
         move_torrent: (args) => {
           const [moved] = torrents.splice(torrents.indexOf(find(args)), 1);
@@ -191,6 +231,36 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
         },
         reveal_torrent: () => null,
         torrent_options: () => options,
+        torrent_details: (args) => {
+          if (details !== null) {
+            return details;
+          }
+          const item = find(args);
+          return {
+            infoHash: item.infoHash,
+            name: item.name,
+            magnetUri: `magnet:?xt=urn:btih:${item.infoHash}&dn=${encodeURIComponent(item.name)}`,
+            folder: options.folder,
+            totalBytes: item.totalBytes ?? 0,
+            progressBytes: item.progressBytes,
+            uploadedBytes: item.uploadedBytes,
+            ratio: item.ratio,
+            pieceLength: 262144,
+            pieceCount: 16,
+            trackers: ["udp://tracker.opentrackr.org:1337/announce"],
+            peers: [
+              {
+                addr: "198.51.100.42:51413",
+                state: "live",
+                client: "qBittorrent 5.0",
+                downloadedBytes: item.progressBytes,
+                uploadedBytes: item.uploadedBytes,
+                errors: 0,
+              },
+            ],
+            files: options.files,
+          };
+        },
         update_torrent_settings: () => null,
         app_settings: () => settings,
         update_app_settings: (args) => {
@@ -264,13 +334,20 @@ async function fakeRust(page: Page, backend: Partial<Backend>) {
       options: {
         settings: { downloadLimit: null, uploadLimit: null, onlyFiles: null },
         folder: "/Users/ada/Downloads",
-        files: [{ id: 0, path: "movie.mkv", bytes: 4096 }],
+        files: [
+          { id: 0, path: "movie.mkv", bytes: 4096, downloadedBytes: 1024 },
+        ],
       },
+      details: null,
       settings: { ...firstRun(), downloadFolder: "/Users/ada/Downloads" },
       opensAtLogin: false,
       loginReadError: null,
       loginError: null,
-      automation: { afterDownloads: "nothing", secondsLeft: null, failure: null },
+      automation: {
+        afterDownloads: "nothing",
+        secondsLeft: null,
+        failure: null,
+      },
       added: torrent("good"),
       ...backend,
     },

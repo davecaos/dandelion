@@ -3,6 +3,7 @@
 pub mod db;
 pub mod discard;
 pub mod install;
+pub mod logging;
 pub mod login;
 pub mod power;
 pub mod relocation;

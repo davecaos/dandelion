@@ -7,7 +7,8 @@ const HASH = "a".repeat(40);
 
 const DAY: api.SlotMode[] = [
   ...Array<api.SlotMode>(8).fill("off"),
-  ...Array<api.SlotMode>(8).fill("active"),
+  ...Array<api.SlotMode>(4).fill("active"),
+  ...Array<api.SlotMode>(4).fill("slow"),
   ...Array<api.SlotMode>(4).fill("downloading"),
   ...Array<api.SlotMode>(4).fill("seeding"),
 ];
@@ -23,6 +24,9 @@ const CALL: Record<keyof typeof api, () => Promise<unknown>> = {
   takeLink: () => api.takeLink(),
   pauseTorrent: () => api.pauseTorrent(HASH),
   resumeTorrent: () => api.resumeTorrent(HASH),
+  pauseAll: () => api.pauseAll(),
+  resumeAll: () => api.resumeAll(),
+  recheckTorrent: () => api.recheckTorrent(HASH),
   moveTorrent: () => api.moveTorrent(HASH, 1),
   reuseFiles: () => api.reuseFiles(HASH),
   changeFolder: () => api.changeFolder(HASH, "missing"),
@@ -30,6 +34,7 @@ const CALL: Record<keyof typeof api, () => Promise<unknown>> = {
   removeTorrent: () => api.removeTorrent(HASH, true),
   revealTorrent: () => api.revealTorrent(HASH),
   torrentOptions: () => api.torrentOptions(HASH),
+  torrentDetails: () => api.torrentDetails(HASH),
   updateTorrentSettings: () =>
     api.updateTorrentSettings(HASH, {
       downloadLimit: 65536,
@@ -44,6 +49,18 @@ const CALL: Record<keyof typeof api, () => Promise<unknown>> = {
       schedule: Array<api.SlotMode[]>(7).fill(DAY),
       maxDownloads: 5,
       downloadFolder: "missing",
+      globalDownloadLimit: 131072,
+      globalUploadLimit: 65536,
+      altDownloadLimit: 32768,
+      altUploadLimit: 16384,
+      maxSeedRatio: 2.0,
+      maxSeedMinutes: 120,
+      minimizeToTray: true,
+      notifyOnComplete: true,
+      listenPort: 51413,
+      enableUpnp: true,
+      enableDht: true,
+      bindInterface: "utun4",
     }),
   setDownloadFolder: () => api.setDownloadFolder("missing"),
   openAtLogin: () => api.openAtLogin(),

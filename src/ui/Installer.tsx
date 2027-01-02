@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import type { PointerEvent } from "react";
-import lottie from "lottie-web/build/player/lottie_light";
 import type { AnimationItem } from "lottie-web";
+import lottie from "lottie-web/build/player/lottie_light";
+import type { PointerEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import animationData from "../assets/dandelion-loading.json";
 import arrow from "../assets/installer-arrow.svg";
 import background from "../assets/installer-background.svg";
@@ -62,9 +62,27 @@ function Installer({
   const [folderIcon, setFolderIcon] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
+    let objectUrl: string | null = null;
     loadFolderIcon()
-      .then((png) => setFolderIcon(URL.createObjectURL(new Blob([png]))))
-      .catch((cause) => setError(String(cause)));
+      .then((png) => {
+        if (!active) {
+          return;
+        }
+        objectUrl = URL.createObjectURL(new Blob([png]));
+        setFolderIcon(objectUrl);
+      })
+      .catch((cause) => {
+        if (active) {
+          setError(String(cause));
+        }
+      });
+    return () => {
+      active = false;
+      if (objectUrl !== null) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
   }, [loadFolderIcon]);
 
   useEffect(() => {
@@ -160,9 +178,7 @@ function Installer({
       style={{ backgroundImage: `url("${background}")` }}
     >
       <Flowers burst={burst} />
-      <h1 className="text-2xl font-semibold">
-        Drag Dandelion to Applications
-      </h1>
+      <h1 className="text-2xl font-semibold">Drag Dandelion to Applications</h1>
       <div className="relative flex w-136 justify-between">
         <img
           className="absolute top-[43px] left-[138px]"
@@ -175,6 +191,7 @@ function Installer({
         <div className="relative z-10 w-[122px] text-center">
           <div className="flex h-[166px] items-center">
             <button
+              type="button"
               className="block size-[122px] cursor-grab touch-none rounded-[27px] border-0 bg-transparent bg-linear-to-b/srgb from-dusk to-dawn p-0 shadow-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white active:cursor-grabbing disabled:opacity-100"
               style={{ translate: `${position.x}px ${position.y}px` }}
               disabled={busy}
