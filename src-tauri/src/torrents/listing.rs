@@ -19,15 +19,21 @@ impl TorrentView {
         settings: &AppSettings,
         slot: Slot,
     ) -> Self {
-        let (state, total_bytes, progress_bytes, error, live) = match stats {
+        let (state, total_bytes, progress_bytes, uploaded_bytes, error, live) = match stats {
             Ok(stats) => (
                 torrent_state(&stats, stored.paused, settings.allows(slot, stats.finished)),
                 stats.total_bytes,
                 stats.progress_bytes,
+                stats.uploaded_bytes,
                 stats.error,
                 stats.live,
             ),
-            Err((state, reason)) => (state, stored.total_bytes, 0, reason, None),
+            Err((state, reason)) => (state, stored.total_bytes, 0, 0, reason, None),
+        };
+        let ratio = if total_bytes > 0 {
+            uploaded_bytes as f64 / total_bytes as f64
+        } else {
+            0.0
         };
         let live = live.as_ref();
         Self {
@@ -37,6 +43,8 @@ impl TorrentView {
             state,
             total_bytes: stored.link.is_none().then_some(total_bytes),
             progress_bytes,
+            uploaded_bytes,
+            ratio,
             download_speed: live.map_or(0, |live| bytes_per_second(live.download_speed.mbps)),
             upload_speed: live.map_or(0, |live| bytes_per_second(live.upload_speed.mbps)),
             peers: live.map_or(0, |live| live.snapshot.peer_stats.live),
@@ -219,6 +227,8 @@ mod tests {
                 "state": "downloading",
                 "totalBytes": 4096,
                 "progressBytes": 1024,
+                "uploadedBytes": 0,
+                "ratio": 0.0,
                 "downloadSpeed": 0,
                 "uploadSpeed": 0,
                 "peers": 0,

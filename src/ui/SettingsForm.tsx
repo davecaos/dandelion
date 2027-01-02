@@ -1,5 +1,5 @@
-import { useState } from "react";
 import type { ComponentProps, FormEvent } from "react";
+import { useState } from "react";
 import type { TorrentOptions, TorrentSettings } from "../api";
 import Button from "../components/Button";
 import TextField from "../components/TextField";
@@ -111,6 +111,9 @@ function SettingsForm({ options, onChooseFolder, onCancel, onSave }: Props) {
               />
               <span className="min-w-0 flex-1 wrap-anywhere">{file.path}</span>
               <span className="shrink-0 text-sm opacity-70">
+                {file.downloadedBytes > 0 && file.bytes > 0
+                  ? `${((file.downloadedBytes / file.bytes) * 100).toFixed(0)}% · `
+                  : ""}
                 {formatBytes(file.bytes)}
               </span>
             </label>

@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -7,7 +6,7 @@ use librqbit::{AddTorrent, ListOnlyResponse, Magnet};
 
 use super::files::{check_folder, to_text};
 use super::loading::inspect;
-use super::{AppState, ExistingFiles, Start};
+use super::{AppState, ExistingFiles, Start, MAX_QUEUED_LINKS};
 use crate::adapters::db::StoredTorrent;
 
 const MAX_TORRENT_FILE_BYTES: u64 = 10 * 1024 * 1024;
@@ -18,14 +17,17 @@ pub(super) const ALREADY_ADDED: &str = "this torrent is already in the list";
 
 impl AppState {
     pub async fn add(&self, path: &str) -> anyhow::Result<()> {
-        let size = fs::metadata(path)
+        let size = tokio::fs::metadata(path)
+            .await
             .with_context(|| format!("reading {path}"))?
             .len();
         ensure!(
             size <= MAX_TORRENT_FILE_BYTES,
             "{path} is too large to be a torrent file"
         );
-        let torrent_file = fs::read(path).with_context(|| format!("reading {path}"))?;
+        let torrent_file = tokio::fs::read(path)
+            .await
+            .with_context(|| format!("reading {path}"))?;
         self.add_file(torrent_file).await
     }
 
@@ -65,13 +67,17 @@ impl AppState {
         self.db.insert(&torrent, &[])
     }
 
-    /// Keeps a link for the UI. It is not added yet, because any web page can open one.
+    /// Queues a link for the UI. It is not added yet, because any web page can open one.
     pub fn open_link(&self, link: String) {
-        *self.opened_link() = Some(link);
+        let mut queue = self.opened_links();
+        if queue.len() >= MAX_QUEUED_LINKS {
+            queue.pop_front();
+        }
+        queue.push_back(link);
     }
 
     pub fn take_link(&self) -> Option<String> {
-        self.opened_link().take()
+        self.opened_links().pop_front()
     }
 
     async fn add_file(&self, torrent_file: Vec<u8>) -> anyhow::Result<()> {

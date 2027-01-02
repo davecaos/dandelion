@@ -1,8 +1,8 @@
 [package]
 name = "dandelion"
 version = "0.1.1"
-description = "A Tauri App"
-authors = ["you"]
+description = "A small desktop BitTorrent client built with Tauri 2, Rust, React and TypeScript"
+authors = ["davecaos"]
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -18,7 +18,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "=2.8.1", features = [] }
 
 [dependencies]
-tauri = { version = "=2.13.1", features = [] }
+tauri = { version = "=2.13.1", features = ["tray-icon"] }
 tauri-plugin-dialog = "2.9.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -36,12 +36,22 @@ trash = "5.4.2"
 keepawake = "0.6.1"
 tauri-plugin-deep-link = "2.6.3"
 auto-launch = "0.6.1"
+tracing = "0.1.45"
+tracing-appender = "0.2.6"
+tauri-plugin-notification = "2.8.1"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 
 [dev-dependencies]
 tauri = { version = "=2.13.1", features = ["test"] }
+ts-rs = { version = "12.0.1", features = ["serde-compat"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_Threading"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

@@ -80,6 +80,15 @@ impl Db {
             .context("reading the torrents table")
     }
 
+    /// Like `list`, plus whether each torrent already has saved resume pieces in the database.
+    pub fn list_with_resume(&self) -> anyhow::Result<Vec<(StoredTorrent, bool)>> {
+        torrents::table
+            .select((StoredTorrent::as_select(), torrents::pieces.is_not_null()))
+            .order(torrents::position)
+            .load(&mut *self.conn())
+            .context("reading the torrents table")
+    }
+
     pub fn torrent_file(&self, info_hash: &str) -> anyhow::Result<Vec<u8>> {
         torrents::table
             .find(info_hash)
@@ -308,6 +317,10 @@ fn connect(
     // With foreign keys on, a migration that rebuilds `torrents` would delete every setting.
     conn.batch_execute("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = OFF;")
         .with_context(opening)?;
+    if url != ":memory:" {
+        conn.batch_execute("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+            .with_context(opening)?;
+    }
     conn.run_pending_migrations(migrations)
         .map_err(|error| anyhow!(error))
         .with_context(|| format!("updating database {}", path.display()))?;

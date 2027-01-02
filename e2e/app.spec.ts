@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { BURST_MS } from "../src/ui/Flowers";
 import {
   calls,
@@ -25,7 +25,9 @@ test("fades out the dandelion, and then its background to show the app", async (
 }) => {
   await page.addInitScript(() =>
     document.addEventListener("animationstart", ({ target }) =>
-      (target as Element).getAnimations().forEach((fade) => fade.pause()),
+      (target as Element).getAnimations().forEach((fade) => {
+        fade.pause();
+      }),
     ),
   );
   const finishFade = async () => {
@@ -82,7 +84,10 @@ test("does not ask for the download folder again", async ({ page }) => {
 });
 
 test("downloads to another folder chosen the first time", async ({ page }) => {
-  await openApp(page, { settings: firstRun(), pickedFolder: "/Users/ada/Movies" });
+  await openApp(page, {
+    settings: firstRun(),
+    pickedFolder: "/Users/ada/Movies",
+  });
   const dialog = page.getByRole("dialog", { name: "Download folder" });
 
   await dialog.getByRole("button", { name: "Change folder" }).click();
@@ -109,9 +114,7 @@ test("keeps asking for the download folder if it could not be saved", async ({
   await expect(dialog).toContainText("/Volumes/gone");
   await dialog.getByRole("button", { name: "Use this folder" }).click();
 
-  await expect(dialog.getByRole("alert")).toHaveText(
-    "the folder is not there",
-  );
+  await expect(dialog.getByRole("alert")).toHaveText("the folder is not there");
   await expect(dialog).toBeVisible();
 });
 
@@ -188,7 +191,9 @@ test("adds a pasted link with the button, which does not open the file dialog", 
   await expect(input).toHaveValue("");
   expect(await outline()).toBe("none");
   await expect(page.getByRole("button", { name: "Add torrent" })).toBeEnabled();
-  expect(await calls(page)).toEqual([["add_link", { link: "magnet:?xt=good" }]]);
+  expect(await calls(page)).toEqual([
+    ["add_link", { link: "magnet:?xt=good" }],
+  ]);
 });
 
 test("keeps a link that could not be added, to try it again", async ({
@@ -228,7 +233,9 @@ test("shows a link that was clicked in another app, and adds it only when asked"
   await expect(input).toHaveValue("");
   await page.clock.runFor(3000);
   await expect(input).toHaveValue("");
-  expect(await calls(page)).toEqual([["add_link", { link: "magnet:?xt=good" }]]);
+  expect(await calls(page)).toEqual([
+    ["add_link", { link: "magnet:?xt=good" }],
+  ]);
 });
 
 test("does not replace a link that is being added with one that was clicked", async ({
@@ -468,8 +475,13 @@ test("asks about the files that are already there only when asked, and can wait"
   expect(await calls(page)).toEqual([]);
 });
 
-test("asks again if the files are also in the other folder", async ({ page }) => {
-  await openApp(page, { torrents: [ASKING], pickedFolder: "/Users/ada/Movies" });
+test("asks again if the files are also in the other folder", async ({
+  page,
+}) => {
+  await openApp(page, {
+    torrents: [ASKING],
+    pickedFolder: "/Users/ada/Movies",
+  });
   const dialog = page.getByRole("dialog", { name: "Files already there" });
 
   await page.getByText("Waiting for your answer").click();
@@ -520,8 +532,12 @@ test("opens the folder from anywhere in the row, even between its buttons", asyn
 }) => {
   await openApp(page, { torrents: [torrent("one")] });
   const row = page.getByRole("listitem");
-  const pause = (await row.getByRole("button", { name: "Pause" }).boundingBox())!;
-  const remove = (await row.getByRole("button", { name: "Remove" }).boundingBox())!;
+  const pause = (await row
+    .getByRole("button", { name: "Pause" })
+    .boundingBox())!;
+  const remove = (await row
+    .getByRole("button", { name: "Remove" })
+    .boundingBox())!;
 
   await row.getByText("one").click();
   await page.mouse.click(
@@ -660,7 +676,7 @@ test("lights up a row like its buttons, also while the pointer is on them", asyn
   const background = (locator: Locator) =>
     locator.evaluate((element) => getComputedStyle(element).backgroundColor);
   const row = page.getByRole("button", { name: "one" });
-  const pause = page.getByRole("button", { name: "Pause" });
+  const pause = page.getByRole("button", { name: "Pause", exact: true });
   const before = await background(row);
 
   await pause.hover();
@@ -678,8 +694,8 @@ test("changes the settings of a torrent", async ({ page }) => {
       settings: { downloadLimit: null, uploadLimit: null, onlyFiles: null },
       folder: "/Users/ada/Downloads",
       files: [
-        { id: 0, path: "show/1.mkv", bytes: 1024 },
-        { id: 1, path: "show/2.mkv", bytes: 2048 },
+        { id: 0, path: "show/1.mkv", bytes: 1024, downloadedBytes: 1024 },
+        { id: 1, path: "show/2.mkv", bytes: 2048, downloadedBytes: 512 },
       ],
     },
   });
@@ -728,10 +744,10 @@ test("moves a torrent to another folder, and shows it until it is there", async 
   await expect(dialog).toBeHidden();
 
   await page.clock.fastForward(1000);
-  await expect(page.getByText("Moving files")).toBeVisible();
+  await expect(page.getByRole("listitem")).toContainText("Moving files");
   await expect(settings).toBeHidden();
   await page.clock.fastForward(4000);
-  await expect(page.getByText("Seeding")).toBeVisible();
+  await expect(page.getByRole("listitem")).toContainText("Seeding");
 
   const moves = (await calls(page)).filter(([name]) => name === "move_files");
   expect(moves).toEqual([
@@ -739,7 +755,9 @@ test("moves a torrent to another folder, and shows it until it is there", async 
   ]);
 });
 
-test("shows why the files of a torrent could not be moved", async ({ page }) => {
+test("shows why the files of a torrent could not be moved", async ({
+  page,
+}) => {
   await openApp(page, {
     torrents: [torrent("show", { kind: "folder" })],
     pickedFolder: "/Volumes/gone",
@@ -750,8 +768,10 @@ test("shows why the files of a torrent could not be moved", async ({ page }) => 
   await dialog.getByRole("button", { name: "Change folder" }).click();
   await dialog.getByRole("button", { name: "Save" }).click();
 
-  await expect(page.getByRole("alert")).toContainText("the folder is not there");
-  await expect(page.getByText("Downloading")).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText(
+    "the folder is not there",
+  );
+  await expect(page.getByRole("listitem")).toContainText("Downloading");
 });
 
 test("changes the preferences by dragging over the schedule", async ({
@@ -766,7 +786,9 @@ test("changes the preferences by dragging over the schedule", async ({
 
   await page.getByRole("button", { name: "Preferences" }).click();
   await dialog.getByLabel("When downloads finish").selectOption("sleep");
-  await dialog.getByRole("switch", { name: "Follow a weekly schedule" }).click();
+  await dialog
+    .getByRole("switch", { name: "Follow a weekly schedule" })
+    .click();
   await dialog.getByText("Off", { exact: true }).click();
   await hour("Monday 01:00").hover();
   await page.mouse.down();
@@ -777,7 +799,9 @@ test("changes the preferences by dragging over the schedule", async ({
   await dialog.getByRole("button", { name: "Save" }).click();
 
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("banner")).toContainText("Put the computer to sleep");
+  await expect(page.getByRole("banner")).toContainText(
+    "Put the computer to sleep",
+  );
   const schedule = week("active");
   schedule[0].fill("off", 1, 3);
   schedule[1][2] = "off";
@@ -791,13 +815,115 @@ test("changes the preferences by dragging over the schedule", async ({
           schedule,
           maxDownloads: 3,
           downloadFolder: "/Users/ada/Downloads",
+          globalDownloadLimit: null,
+          globalUploadLimit: null,
+          altDownloadLimit: null,
+          altUploadLimit: null,
+          maxSeedRatio: null,
+          maxSeedMinutes: null,
+          minimizeToTray: false,
+          notifyOnComplete: true,
+          listenPort: null,
+          enableUpnp: true,
+          enableDht: true,
+          bindInterface: null,
         },
       },
     ],
   ]);
 });
 
-test("turns opening at login on and off in the preferences", async ({ page }) => {
+test("filters torrents by status and search query, and pauses or resumes all", async ({
+  page,
+}) => {
+  await openApp(page, {
+    torrents: [
+      torrent("ubuntu.iso", {
+        state: "downloading",
+        downloadSpeed: 4 * 1024 * 1024,
+        uploadSpeed: 512 * 1024,
+      }),
+      torrent("big-buck-bunny.mp4", {
+        state: "seeding",
+        progressBytes: 4096,
+        uploadedBytes: 8192,
+        ratio: 2.0,
+        uploadSpeed: 256 * 1024,
+      }),
+      torrent("broken.zip", { state: "error", error: "disk full" }),
+    ],
+  });
+
+  await expect(page.getByRole("contentinfo")).toContainText("4.0 MiB/s");
+  await expect(page.getByRole("contentinfo")).toContainText("768.0 KiB/s");
+
+  await page.getByRole("tab", { name: /Seeding/ }).click();
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("listitem")).toContainText("big-buck-bunny.mp4");
+
+  await page.getByRole("tab", { name: /All/ }).click();
+  await page
+    .getByRole("searchbox", { name: "Filter torrents by name" })
+    .fill("ubuntu");
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await page.getByRole("button", { name: "Clear filter" }).click();
+  await expect(page.getByRole("listitem")).toHaveCount(3);
+
+  await page.getByRole("button", { name: "Pause all" }).click();
+  await expect(page.getByRole("button", { name: "Resume all" })).toBeEnabled();
+  await page.getByRole("button", { name: "Resume all" }).click();
+
+  expect(await calls(page)).toEqual([
+    ["pause_all", {}],
+    ["resume_all", {}],
+  ]);
+});
+
+test("inspects torrent details, tabs, and triggers force recheck", async ({
+  page,
+}) => {
+  await openApp(page, {
+    torrents: [
+      torrent("archlinux.iso", {
+        state: "seeding",
+        progressBytes: 4096,
+        uploadedBytes: 6144,
+        ratio: 1.5,
+      }),
+    ],
+  });
+
+  await page.getByRole("button", { name: "Details" }).click();
+  const dialog = page.getByRole("dialog", { name: "Torrent details" });
+  await expect(dialog).toContainText("Ratio 1.50");
+
+  await dialog.getByRole("tab", { name: /Files/ }).click();
+  await expect(dialog).toContainText("movie.mkv");
+
+  await dialog.getByRole("tab", { name: /Peers & Trackers/ }).click();
+  await expect(dialog).toContainText("tracker.opentrackr.org");
+  await expect(dialog).toContainText("qBittorrent 5.0");
+
+  await dialog.getByRole("button", { name: "Force recheck" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Checking files")).toBeVisible();
+  expect(await calls(page)).toContainEqual([
+    "recheck_torrent",
+    { infoHash: "archlinux.iso" },
+  ]);
+});
+
+test("opens preferences with keyboard shortcut", async ({ page }) => {
+  await openApp(page);
+  await page.keyboard.press("Meta+,");
+  await expect(
+    page.getByRole("dialog", { name: "Preferences (For every torrent)" }),
+  ).toBeVisible();
+});
+
+test("turns opening at login on and off in the preferences", async ({
+  page,
+}) => {
   await openApp(page);
   const dialog = page.getByRole("dialog", { name: "Preferences" });
   const toggle = dialog.getByRole("switch", { name: "Open at login" });
@@ -836,7 +962,9 @@ test("saves the other preferences when the system does not let it open at login"
   await action.selectOption("quit");
   await toggle.click();
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("alert")).toContainText("turned off in the system");
+  await expect(page.getByRole("alert")).toContainText(
+    "turned off in the system",
+  );
 
   await page.getByRole("button", { name: "Preferences" }).click();
   await expect(action).toHaveValue("quit");
@@ -906,7 +1034,9 @@ test("reports preferences that could not be saved", async ({ page }) => {
   await dialog.getByLabel("When downloads finish").selectOption("shutDown");
   await dialog.getByRole("button", { name: "Save" }).click();
 
-  await expect(page.getByRole("alert")).toContainText("not allowed to shut down");
+  await expect(page.getByRole("alert")).toContainText(
+    "not allowed to shut down",
+  );
   await expect(page.getByRole("banner")).not.toContainText(
     "When downloads finish",
   );
@@ -964,7 +1094,9 @@ for (const viewport of [
     page,
   }) => {
     await page.setViewportSize(viewport);
-    const torrents = Array.from({ length: 30 }, (_, i) => torrent(`torrent-${i}`));
+    const torrents = Array.from({ length: 30 }, (_, i) =>
+      torrent(`torrent-${i}`),
+    );
     await openApp(page, { torrents });
     const rows = page.getByRole("listitem");
     await expect(rows.last()).not.toBeInViewport();
@@ -999,7 +1131,10 @@ test("loses its seeds as the icon is dragged, and gets them back if it is not in
       (number, index) => Math.abs(number - other[index]) < 0.01,
     );
   await expect(page.getByRole("status")).toContainText("closes and replaces");
-  await expect(page.locator('img[src^="blob:"]')).toHaveJSProperty("naturalWidth", 1);
+  await expect(page.locator('img[src^="blob:"]')).toHaveJSProperty(
+    "naturalWidth",
+    1,
+  );
   const { x, y } = await center(icon);
   const whole = await flower();
   const background = await seeds(page);
@@ -1055,9 +1190,7 @@ test("bursts the flowers of the background as soon as the icon is dropped", asyn
   expect(await seeds(page)).toEqual(whole);
   await page.mouse.up();
 
-  await expect
-    .poll(() => visibleSeeds(page), { intervals: [100] })
-    .toBe(0);
+  await expect.poll(() => visibleSeeds(page), { intervals: [100] }).toBe(0);
   expect(await calls(page)).toEqual([["install", {}]]);
   await expect
     .poll(() => calls(page))

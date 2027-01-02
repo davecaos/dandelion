@@ -78,9 +78,9 @@ function Flowers({ burst }: Props) {
       aria-hidden
     >
       <g fill="none" stroke="#f6e6bd" strokeWidth={1.5} strokeLinecap="round">
-        {SEEDS.map(({ path, style }, index) => (
+        {SEEDS.map(({ path, style }) => (
           <path
-            key={index}
+            key={path}
             className={burst ? "animate-seed-burst" : undefined}
             style={style}
             d={path}

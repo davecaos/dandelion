@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context};
 use librqbit::ManagedTorrent;
+use tauri::async_runtime;
 
 use super::files::{chosen_folder, own_files, to_text};
 use super::AppState;
@@ -42,6 +43,7 @@ impl AppState {
         if let Some(handle) = handle.filter(|_| delete_files) {
             let failures = self
                 .discard_files(&handle)
+                .await
                 .context("the torrent was removed, but its files were not")?;
             ensure!(
                 failures.is_empty(),
@@ -55,7 +57,12 @@ impl AppState {
         };
         let hidden = folder.join(storage::hidden_folder(info_hash));
         let discarded = if storage::is_there(&hidden) {
-            (self.discard)(&hidden)
+            let discard = self.discard;
+            let path = hidden.clone();
+            async_runtime::spawn_blocking(move || discard(&path))
+                .await
+                .map_err(anyhow::Error::from)
+                .flatten()
         } else if is_disk_there(&hidden) {
             Ok(())
         } else {
@@ -93,21 +100,28 @@ impl AppState {
     }
 
     /// Returns what went wrong.
-    fn discard_files(&self, handle: &ManagedTorrent) -> anyhow::Result<Vec<String>> {
+    async fn discard_files(&self, handle: &ManagedTorrent) -> anyhow::Result<Vec<String>> {
         // librqbit would also delete the folder the user chose, if nothing else is in it.
         let root = chosen_folder(handle)?;
-        let found = discard::find(&root, &own_files(handle, &root)?)?;
-        let mut failures: Vec<_> = found
-            .unexpected
-            .iter()
-            .map(|path| format!("{}: it is a folder", path.display()))
-            .collect();
-        for path in found.entries {
-            if let Err(error) = (self.discard)(&path) {
-                failures.push(format!("{}: {error:#}", path.display()));
+        let own = own_files(handle, &root)?;
+        let discard = self.discard;
+        async_runtime::spawn_blocking(move || {
+            let found = discard::find(&root, &own)?;
+            let mut failures: Vec<_> = found
+                .unexpected
+                .iter()
+                .map(|path| format!("{}: it is a folder", path.display()))
+                .collect();
+            for path in found.entries {
+                if let Err(error) = discard(&path) {
+                    failures.push(format!("{}: {error:#}", path.display()));
+                }
             }
-        }
-        Ok(failures)
+            Ok(failures)
+        })
+        .await
+        .map_err(anyhow::Error::from)
+        .flatten()
     }
 }
 

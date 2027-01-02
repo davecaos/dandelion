@@ -5,13 +5,14 @@ use anyhow::Context;
 use tauri::async_runtime::spawn_blocking;
 use tauri::ipc::{Invoke, Response};
 use tauri::{AppHandle, Runtime, State};
+use tokio::task::block_in_place;
 
 use crate::adapters::install::{self, Installer};
 use crate::adapters::login::{self, LoginItem};
 use crate::adapters::power;
 use crate::domain::automation::{AppSettings, AutomationStatus, Slot};
 use crate::domain::settings::TorrentSettings;
-use crate::torrents::{to_message, AppState, TorrentOptions, TorrentView};
+use crate::torrents::{to_message, AppState, TorrentDetails, TorrentOptions, TorrentView};
 
 /// Every command the UI can call.
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
@@ -26,6 +27,9 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         list_torrents,
         pause_torrent,
         resume_torrent,
+        pause_all,
+        resume_all,
+        recheck_torrent,
         move_torrent,
         reuse_files,
         change_folder,
@@ -33,6 +37,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         remove_torrent,
         reveal_torrent,
         torrent_options,
+        torrent_details,
         update_torrent_settings,
         app_settings,
         update_app_settings,
@@ -51,7 +56,9 @@ pub async fn installer() -> Option<Installer> {
 
 #[tauri::command]
 pub async fn applications_icon() -> Result<Response, String> {
-    install::applications_icon()
+    spawn_blocking(install::applications_icon)
+        .await
+        .map_err(|error| error.to_string())?
         .map(Response::new)
         .map_err(to_message)
 }
@@ -89,7 +96,7 @@ pub async fn take_link(state: State<'_, AppState>) -> Result<Option<String>, Str
 
 #[tauri::command]
 pub async fn list_torrents(state: State<'_, AppState>) -> Result<Vec<TorrentView>, String> {
-    state.list(Slot::now()).map_err(to_message)
+    block_in_place(|| state.list(Slot::now())).map_err(to_message)
 }
 
 #[tauri::command]
@@ -106,6 +113,21 @@ pub async fn resume_torrent(info_hash: String, state: State<'_, AppState>) -> Re
         .set_paused(&info_hash, false, Slot::now())
         .await
         .map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn pause_all(state: State<'_, AppState>) -> Result<(), String> {
+    state.pause_all(Slot::now()).await.map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn resume_all(state: State<'_, AppState>) -> Result<(), String> {
+    state.resume_all(Slot::now()).await.map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn recheck_torrent(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
+    state.recheck(&info_hash).await.map_err(to_message)
 }
 
 #[tauri::command]
@@ -163,11 +185,15 @@ pub async fn remove_torrent(
 
 #[tauri::command]
 pub async fn reveal_torrent(info_hash: String, state: State<'_, AppState>) -> Result<(), String> {
-    let path = state.first_entry(&info_hash).map_err(to_message)?;
+    let path = block_in_place(|| state.first_entry(&info_hash)).map_err(to_message)?;
     // Opening the path instead would run a torrent that is named like an app bundle.
-    tauri_plugin_opener::reveal_item_in_dir(&path)
-        .with_context(|| format!("showing {}", path.display()))
-        .map_err(to_message)
+    spawn_blocking(move || {
+        tauri_plugin_opener::reveal_item_in_dir(&path)
+            .with_context(|| format!("showing {}", path.display()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(to_message)
 }
 
 #[tauri::command]
@@ -175,7 +201,15 @@ pub async fn torrent_options(
     info_hash: String,
     state: State<'_, AppState>,
 ) -> Result<TorrentOptions, String> {
-    state.options(&info_hash).map_err(to_message)
+    block_in_place(|| state.options(&info_hash)).map_err(to_message)
+}
+
+#[tauri::command]
+pub async fn torrent_details(
+    info_hash: String,
+    state: State<'_, AppState>,
+) -> Result<TorrentDetails, String> {
+    block_in_place(|| state.details(&info_hash)).map_err(to_message)
 }
 
 #[tauri::command]
@@ -192,7 +226,7 @@ pub async fn update_torrent_settings(
 
 #[tauri::command]
 pub async fn app_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
-    state.app_settings().map_err(to_message)
+    block_in_place(|| state.app_settings()).map_err(to_message)
 }
 
 #[tauri::command]
@@ -204,7 +238,7 @@ pub async fn update_app_settings(
     spawn_blocking(move || power::check(action))
         .await
         .map_err(|error| error.to_string())?
-        .and_then(|()| state.set_app_settings(&settings))
+        .and_then(|()| block_in_place(|| state.set_app_settings(&settings)))
         .map_err(to_message)
 }
 
@@ -213,14 +247,14 @@ pub async fn set_download_folder(
     folder: PathBuf,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    state.set_download_folder(folder).map_err(to_message)
+    block_in_place(|| state.set_download_folder(folder)).map_err(to_message)
 }
 
 #[tauri::command]
 pub async fn open_at_login(
     login_item: State<'_, Box<dyn LoginItem>>,
 ) -> Result<Option<bool>, String> {
-    login_item.is_enabled().map_err(to_message)
+    block_in_place(|| login_item.is_enabled()).map_err(to_message)
 }
 
 #[tauri::command]
@@ -228,12 +262,12 @@ pub async fn set_open_at_login(
     enabled: bool,
     login_item: State<'_, Box<dyn LoginItem>>,
 ) -> Result<(), String> {
-    login::set(&**login_item, enabled).map_err(to_message)
+    block_in_place(|| login::set(&**login_item, enabled)).map_err(to_message)
 }
 
 #[tauri::command]
 pub async fn automation_status(state: State<'_, AppState>) -> Result<AutomationStatus, String> {
-    state.automation_status(Instant::now()).map_err(to_message)
+    block_in_place(|| state.automation_status(Instant::now())).map_err(to_message)
 }
 
 #[tauri::command]
@@ -254,10 +288,14 @@ mod tests {
     };
     use tauri::webview::InvokeRequest;
     use tauri::{WebviewWindow, WebviewWindowBuilder};
+    use ts_rs::TS;
 
     use super::*;
     use crate::adapters::login::tests::{Answer, FakeItem};
+    use crate::domain::automation::{AfterDownloads, SlotMode};
+    use crate::domain::file_kind::FileKind;
     use crate::torrents::test_support::{offline_state, Show};
+    use crate::torrents::{PeerInfo, TorrentFile, TorrentState};
 
     /// What `src/api.ts` sends with each command. `src/api.test.ts` checks that it does.
     fn calls_of_the_ui() -> Map<String, Value> {
@@ -333,6 +371,38 @@ mod tests {
     }
 
     #[test]
+    fn generates_matching_typescript_definitions() {
+        let cfg = ts_rs::Config::default();
+        let generated = [
+            "// Auto-verified by `cargo test` via ts-rs. Do not diverge from Rust IPC types.",
+            &format!("export {}", TorrentState::decl(&cfg)),
+            &format!("export {}", FileKind::decl(&cfg)),
+            &format!("export {}", TorrentView::decl(&cfg)),
+            &format!("export {}", TorrentSettings::decl(&cfg)),
+            &format!("export {}", TorrentFile::decl(&cfg)),
+            &format!("export {}", TorrentOptions::decl(&cfg)),
+            &format!("export {}", PeerInfo::decl(&cfg)),
+            &format!("export {}", TorrentDetails::decl(&cfg)),
+            &format!("export {}", AfterDownloads::decl(&cfg)),
+            &format!("export {}", SlotMode::decl(&cfg)),
+            &format!("export {}", AppSettings::decl(&cfg)),
+            &format!("export {}", AutomationStatus::decl(&cfg)),
+            &format!("export {}", Installer::decl(&cfg)),
+        ]
+        .join("\n\n")
+            + "\n";
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/api.generated.ts");
+        if std::env::var("UPDATE_TS_TYPES").is_ok() {
+            std::fs::write(&path, &generated).unwrap();
+        }
+        let existing = std::fs::read_to_string(&path).unwrap_or_default();
+        assert_eq!(
+            existing, generated,
+            "src/api.generated.ts is out of date; run UPDATE_TS_TYPES=1 cargo test generates_matching_typescript_definitions"
+        );
+    }
+
+    #[test]
     fn accepts_every_call_of_the_ui() {
         let ui = Ui::new(block_on(offline_state(&std::env::temp_dir())));
         let mut calls = calls_of_the_ui();
@@ -383,6 +453,8 @@ mod tests {
                 "state": "seeding",
                 "totalBytes": 49152,
                 "progressBytes": 49152,
+                "uploadedBytes": 0,
+                "ratio": 0.0,
                 "downloadSpeed": 0,
                 "uploadSpeed": 0,
                 "peers": 0,
@@ -409,7 +481,7 @@ mod tests {
     }
 
     #[test]
-    fn hands_over_once_the_last_link_that_was_opened() {
+    fn hands_over_queued_links_in_order() {
         let state = block_on(offline_state(&std::env::temp_dir()));
         state.open_link("magnet:?xt=first".to_owned());
         state.open_link("magnet:?xt=last".to_owned());
@@ -417,6 +489,7 @@ mod tests {
 
         let take = || ui.call("take_link", json!({})).unwrap();
 
+        assert_eq!(take(), "magnet:?xt=first");
         assert_eq!(take(), "magnet:?xt=last");
         assert_eq!(take(), Value::Null);
         assert!(ui.list().is_empty());
@@ -433,6 +506,37 @@ mod tests {
 
         ui.call("resume_torrent", args).unwrap();
         assert_eq!(ui.list()[0]["state"], "seeding");
+    }
+
+    #[test]
+    fn pauses_and_resumes_all_torrents() {
+        let mut show = block_on(Show::new("command-pause-all"));
+        let ui = Ui::of(&mut show);
+
+        ui.call("pause_all", json!({})).unwrap();
+        assert_eq!(ui.list()[0]["state"], "paused");
+
+        ui.call("resume_all", json!({})).unwrap();
+        assert_eq!(ui.list()[0]["state"], "seeding");
+    }
+
+    #[test]
+    fn returns_details_and_rechecks_a_torrent() {
+        let mut show = block_on(Show::new("command-details"));
+        let ui = Ui::of(&mut show);
+        let args = json!({ "infoHash": show.info_hash });
+
+        let details = ui.call("torrent_details", args.clone()).unwrap();
+        assert_eq!(details["infoHash"], show.info_hash);
+        assert_eq!(details["name"], "show");
+        assert!(details["magnetUri"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("magnet:?xt=urn:btih:{}", show.info_hash)));
+        assert_eq!(details["files"].as_array().unwrap().len(), 2);
+
+        assert_eq!(ui.call("recheck_torrent", args), Ok(Value::Null));
+        assert_eq!(ui.list_once_checked()[0]["state"], "seeding");
     }
 
     #[test]
@@ -504,6 +608,18 @@ mod tests {
             "schedule": vec![["active"; 24]; 7],
             "maxDownloads": 3,
             "downloadFolder": null,
+            "globalDownloadLimit": null,
+            "globalUploadLimit": null,
+            "altDownloadLimit": null,
+            "altUploadLimit": null,
+            "maxSeedRatio": null,
+            "maxSeedMinutes": null,
+            "minimizeToTray": false,
+            "notifyOnComplete": true,
+            "listenPort": null,
+            "enableUpnp": true,
+            "enableDht": true,
+            "bindInterface": null,
         });
         assert_eq!(ui.call("app_settings", json!({})), Ok(defaults));
 

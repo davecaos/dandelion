@@ -15,6 +15,7 @@
   --color-seeding: #3fa45b;
   --color-paused: #8e8e8e;
   --color-active: #0d9f90;
+  --color-slow: #d97706;
   --color-off: #a3a3a3;
 
   --color-dusk: #5b3f9e;
@@ -84,6 +85,10 @@
   }
   button:hover {
     border-color: var(--color-accent);
+  }
+  button:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
   }
   button:active {
     border-color: var(--color-accent);

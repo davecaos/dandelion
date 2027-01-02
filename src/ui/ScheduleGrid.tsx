@@ -1,5 +1,5 @@
-import { Fragment } from "react";
 import type { Dispatch, SetStateAction } from "react";
+import { Fragment } from "react";
 import type { SlotMode } from "../api";
 import { MODE_COLORS, MODE_LABELS } from "./slotModes";
 

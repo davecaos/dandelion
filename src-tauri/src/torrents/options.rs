@@ -1,26 +1,122 @@
+use librqbit::{Api, ManagedTorrent};
+
 use super::files::{chosen_folder, with_files};
-use super::{AppState, Start, TorrentFile, TorrentOptions};
+use super::{AppState, PeerInfo, Start, TorrentDetails, TorrentFile, TorrentOptions};
 use crate::domain::settings::TorrentSettings;
+
+fn percent_encode(input: &str) -> String {
+    let mut encoded = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+fn build_magnet_uri(info_hash: &str, name: &str, trackers: &[String]) -> String {
+    let mut uri = format!(
+        "magnet:?xt=urn:btih:{info_hash}&dn={}",
+        percent_encode(name)
+    );
+    for tracker in trackers {
+        uri.push_str("&tr=");
+        uri.push_str(&percent_encode(tracker));
+    }
+    uri
+}
+
+fn torrent_files(
+    handle: &ManagedTorrent,
+    file_progress: &[u64],
+) -> anyhow::Result<Vec<TorrentFile>> {
+    handle.with_metadata(|metadata| {
+        metadata
+            .file_infos
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| !file.attrs.padding)
+            .map(|(id, file)| TorrentFile {
+                id,
+                path: file.relative_filename.clone(),
+                bytes: file.len,
+                downloaded_bytes: file_progress.get(id).copied().unwrap_or(0),
+            })
+            .collect()
+    })
+}
 
 impl AppState {
     pub fn options(&self, info_hash: &str) -> anyhow::Result<TorrentOptions> {
         let handle = self.loaded_handle(info_hash)?;
-        let files = handle.with_metadata(|metadata| {
-            metadata
-                .file_infos
-                .iter()
-                .enumerate()
-                .filter(|(_, file)| !file.attrs.padding)
-                .map(|(id, file)| TorrentFile {
-                    id,
-                    path: file.relative_filename.clone(),
-                    bytes: file.len,
-                })
-                .collect()
-        })?;
+        let stats = handle.stats();
+        let files = torrent_files(&handle, &stats.file_progress)?;
         Ok(TorrentOptions {
             settings: self.db.settings(info_hash)?,
             folder: chosen_folder(&handle)?,
+            files,
+        })
+    }
+
+    pub fn details(&self, info_hash: &str) -> anyhow::Result<TorrentDetails> {
+        let stored = self.db.torrent(info_hash)?;
+        let handle = self.loaded_handle(info_hash)?;
+        let stats = handle.stats();
+        let files = torrent_files(&handle, &stats.file_progress)?;
+        let (piece_length, piece_count) = handle.with_metadata(|metadata| {
+            let lengths = metadata.lengths();
+            (
+                lengths.default_piece_length(),
+                lengths.total_pieces() as usize,
+            )
+        })?;
+        let mut trackers: Vec<String> = handle
+            .shared()
+            .trackers
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        trackers.sort();
+        let magnet_uri = build_magnet_uri(info_hash, &stored.name, &trackers);
+        let api = Api::new(self.session.clone(), None);
+        let mut peers: Vec<PeerInfo> = api
+            .api_peer_stats(handle.id().into(), Default::default())
+            .map(|snapshot| {
+                snapshot
+                    .peers
+                    .into_iter()
+                    .map(|(addr, peer)| PeerInfo {
+                        addr,
+                        state: peer.state.to_owned(),
+                        client: peer.client_name,
+                        downloaded_bytes: peer.counters.fetched_bytes,
+                        uploaded_bytes: peer.counters.uploaded_bytes,
+                        errors: peer.counters.errors,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        peers.sort_by(|a, b| a.addr.cmp(&b.addr));
+        let ratio = if stats.total_bytes > 0 {
+            stats.uploaded_bytes as f64 / stats.total_bytes as f64
+        } else {
+            0.0
+        };
+        Ok(TorrentDetails {
+            info_hash: stored.info_hash,
+            name: stored.name,
+            magnet_uri,
+            folder: chosen_folder(&handle)?,
+            total_bytes: stats.total_bytes,
+            progress_bytes: stats.progress_bytes,
+            uploaded_bytes: stats.uploaded_bytes,
+            ratio,
+            piece_length,
+            piece_count,
+            trackers,
+            peers,
             files,
         })
     }

@@ -28,16 +28,16 @@ App.tsx                     state, errors, and what each action does
     └── ui/Countdown.tsx    the minute to cancel before that is done
 ```
 
-| File          | What it is for                                                             |
-| ------------- | -------------------------------------------------------------------------- |
-| `main.tsx`    | Mounts `App`, or `Installer` when the app runs from the disk image.        |
-| `api.ts`      | Every call to Rust, and the types of the data. No other file uses `invoke`. |
-| `format.ts`   | Turns bytes into text such as `1.5 GiB`.                                   |
-| `App.css`     | Loads Tailwind, and sets the theme colors and the look of every button.    |
-| `tokens.stories.tsx` | Shows the colors, corners and text sizes in Storybook.              |
-| `components/` | Generic components, which know nothing about torrents.                     |
-| `ui/`         | The parts of this app, such as the torrent list and the loading animation. |
-| `assets/`     | The logo, the loading animation and the images of the installer.           |
+| File                 | What it is for                                                              |
+| -------------------- | --------------------------------------------------------------------------- |
+| `main.tsx`           | Mounts `App`, or `Installer` when the app runs from the disk image.         |
+| `api.ts`             | Every call to Rust, and the types of the data. No other file uses `invoke`. |
+| `format.ts`          | Turns bytes into text such as `1.5 GiB`.                                    |
+| `App.css`            | Loads Tailwind, and sets the theme colors and the look of every button.     |
+| `tokens.stories.tsx` | Shows the colors, corners and text sizes in Storybook.                      |
+| `components/`        | Generic components, which know nothing about torrents.                      |
+| `ui/`                | The parts of this app, such as the torrent list and the loading animation.  |
+| `assets/`            | The logo, the loading animation and the images of the installer.            |
 
 Data goes one way:
 

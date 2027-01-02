@@ -4,15 +4,28 @@ use anyhow::ensure;
 use serde::{Deserialize, Serialize};
 
 // Peers exchange 16 KiB blocks, and librqbit fails every block that is larger than the limit.
-const MIN_BYTES_PER_SECOND: u32 = 16 * 1024;
+pub const MIN_BYTES_PER_SECOND: u32 = 16 * 1024;
+
+pub fn validate_speed_limit(limit: Option<NonZeroU32>) -> anyhow::Result<()> {
+    if let Some(limit) = limit {
+        ensure!(
+            limit.get() >= MIN_BYTES_PER_SECOND,
+            "a speed limit cannot be lower than 16 KiB/s"
+        );
+    }
+    Ok(())
+}
 
 /// What the user chose for one torrent. `None` means no limit, or every file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentSettings {
     /// In bytes per second.
+    #[cfg_attr(test, ts(type = "number | null"))]
     pub download_limit: Option<NonZeroU32>,
     /// In bytes per second.
+    #[cfg_attr(test, ts(type = "number | null"))]
     pub upload_limit: Option<NonZeroU32>,
     /// Positions in the file list of the torrent.
     pub only_files: Option<Vec<usize>>,
@@ -20,15 +33,8 @@ pub struct TorrentSettings {
 
 impl TorrentSettings {
     pub fn validate(&self, file_count: usize) -> anyhow::Result<()> {
-        for limit in [self.download_limit, self.upload_limit]
-            .into_iter()
-            .flatten()
-        {
-            ensure!(
-                limit.get() >= MIN_BYTES_PER_SECOND,
-                "a speed limit cannot be lower than 16 KiB/s"
-            );
-        }
+        validate_speed_limit(self.download_limit)?;
+        validate_speed_limit(self.upload_limit)?;
         if let Some(files) = &self.only_files {
             ensure!(!files.is_empty(), "choose at least one file");
             ensure!(

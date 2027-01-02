@@ -16,6 +16,8 @@ const APPLICATIONS_ICON: &str =
 const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "InstallerInfo"))]
 pub struct Installer {
     /// Whether there is already a Dandelion in Applications.
     replaces: bool,

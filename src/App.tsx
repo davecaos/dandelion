@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import {
   FileArrowDownIcon,
   GearSixIcon,
@@ -7,6 +6,14 @@ import {
 } from "@phosphor-icons/react";
 import { downloadDir } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import type {
+  AppSettings,
+  AutomationStatus,
+  Torrent,
+  TorrentDetails,
+  TorrentOptions,
+} from "./api";
 import {
   addLink,
   addTorrent,
@@ -18,39 +25,42 @@ import {
   moveFiles,
   moveTorrent,
   openAtLogin,
+  pauseAll,
   pauseTorrent,
+  recheckTorrent,
   removeTorrent,
+  resumeAll,
   resumeTorrent,
   reuseFiles,
   revealTorrent,
   setDownloadFolder,
   setOpenAtLogin,
   takeLink,
+  torrentDetails,
   torrentOptions,
   updateAppSettings,
   updateTorrentSettings,
 } from "./api";
-import type {
-  AppSettings,
-  AutomationStatus,
-  Torrent,
-  TorrentOptions,
-} from "./api";
+import dandelionIcon from "./assets/dandelion.svg";
 import Button from "./components/Button";
 import Dialog from "./components/Dialog";
 import Header from "./components/Header";
 import IconButton from "./components/IconButton";
-import { AFTER_DOWNLOADS_LABELS } from "./ui/afterDownloads";
+import { onDeepLink, onFileDrop, onStateUpdated } from "./events";
 import AddForm from "./ui/AddForm";
+import { AFTER_DOWNLOADS_LABELS } from "./ui/afterDownloads";
 import Countdown from "./ui/Countdown";
 import ExistingFilesForm from "./ui/ExistingFilesForm";
+import type { TorrentFilter } from "./ui/FilterBar";
+import FilterBar, { matchesFilter } from "./ui/FilterBar";
 import FolderForm from "./ui/FolderForm";
 import PreferencesForm from "./ui/PreferencesForm";
 import RemoveForm from "./ui/RemoveForm";
 import SettingsForm from "./ui/SettingsForm";
 import Splash from "./ui/Splash";
+import StatusBar from "./ui/StatusBar";
+import TorrentDetailsModal from "./ui/TorrentDetailsModal";
 import TorrentList from "./ui/TorrentList";
-import dandelionIcon from "./assets/dandelion.svg";
 import "./App.css";
 
 const REFRESH_INTERVAL_MS = 1000;
@@ -59,6 +69,27 @@ const SPLASH_MIN_MS = 2500;
 
 function fileName(path: string) {
   return path.split(/[\\/]/).pop();
+}
+
+function looksLikeTorrentLink(text: string) {
+  const trimmed = text.trim();
+  return (
+    trimmed.startsWith("magnet:") ||
+    /^[0-9a-fA-F]{40}$/.test(trimmed) ||
+    (/^https?:\/\//.test(trimmed) && /\.torrent(\?|$)/i.test(trimmed))
+  );
+}
+
+function isEditableElement(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  return (
+    target.tagName === "INPUT" ||
+    target.tagName === "TEXTAREA" ||
+    target.tagName === "SELECT" ||
+    target.isContentEditable
+  );
 }
 
 function App() {
@@ -73,6 +104,7 @@ function App() {
     torrent: Torrent;
     options: TorrentOptions;
   } | null>(null);
+  const [inspecting, setInspecting] = useState<TorrentDetails | null>(null);
   const [preferences, setPreferences] = useState<{
     settings: AppSettings;
     /** `null` if it cannot be changed from here. */
@@ -84,8 +116,30 @@ function App() {
   const [removing, setRemoving] = useState<Torrent | null>(null);
   /** The torrent whose files were already there, while the user is asked about it. */
   const [asking, setAsking] = useState<Torrent | null>(null);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<TorrentFilter>("all");
+  const [droppingFiles, setDroppingFiles] = useState(false);
+
+  const refreshing = useRef(false);
+  const reordering = useRef(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  async function checkDeepLink() {
+    try {
+      const link = await takeLink();
+      if (link !== null) {
+        setOpenedLink(link);
+      }
+    } catch (cause) {
+      setError(String(cause));
+    }
+  }
 
   async function refresh() {
+    if (refreshing.current) {
+      return;
+    }
+    refreshing.current = true;
     try {
       const link = await takeLink();
       if (link !== null) {
@@ -95,13 +149,17 @@ function App() {
         listTorrents(),
         automationStatus(),
       ]);
-      setTorrents(list);
+      if (!reordering.current) {
+        setTorrents(list);
+      }
       setAutomation(status);
       if (status.failure !== null) {
         setError(status.failure);
       }
     } catch (cause) {
       setError(String(cause));
+    } finally {
+      refreshing.current = false;
     }
   }
 
@@ -116,15 +174,134 @@ function App() {
     }
   }
 
-  useEffect(() => {
+  async function addFiles(paths: string[]) {
+    const results = await Promise.allSettled(paths.map(addTorrent));
+    const failures = results.flatMap((result, index) =>
+      result.status === "rejected"
+        ? [`${fileName(paths[index])}: ${result.reason}`]
+        : [],
+    );
+    if (failures.length > 0) {
+      setError(failures.join("\n"));
+    }
+  }
+
+  const handleInit = useEffectEvent(() => {
     const splashTime = new Promise((resolve) =>
       setTimeout(resolve, SPLASH_MIN_MS),
     );
     Promise.all([refresh(), suggestFolder(), splashTime]).then(() =>
       setSplash("fading"),
     );
-    const timer = setInterval(refresh, REFRESH_INTERVAL_MS);
-    return () => clearInterval(timer);
+  });
+  const handleRefresh = useEffectEvent(() => {
+    if (!document.hidden) {
+      void refresh();
+    }
+  });
+  const handleDeepLink = useEffectEvent(() => {
+    void checkDeepLink();
+  });
+  const handleDroppedFiles = useEffectEvent((paths: string[]) => {
+    void add(() => addFiles(paths));
+  });
+
+  useEffect(() => {
+    handleInit();
+
+    const timer = setInterval(() => {
+      handleRefresh();
+    }, REFRESH_INTERVAL_MS);
+
+    let active = true;
+    const cleanups: (() => void)[] = [];
+    void Promise.all([
+      onDeepLink(() => handleDeepLink()),
+      onStateUpdated(() => handleRefresh()),
+      onFileDrop({
+        onHover: setDroppingFiles,
+        onDrop: (paths) => handleDroppedFiles(paths),
+      }),
+    ]).then((unsubs) => {
+      if (!active) {
+        for (const unsub of unsubs) {
+          unsub();
+        }
+      } else {
+        cleanups.push(...unsubs);
+      }
+    });
+
+    const onVisibility = () => {
+      if (!document.hidden) {
+        handleRefresh();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      for (const unsub of cleanups) {
+        unsub();
+      }
+    };
+  }, []);
+
+  const hasOpenDialog =
+    editing !== null ||
+    inspecting !== null ||
+    preferences !== null ||
+    removing !== null ||
+    asking !== null ||
+    (splash === "gone" && suggestedFolder !== null) ||
+    (automation !== null && automation.secondsLeft !== null);
+
+  const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (splash === "playing" || splash === "fading" || hasOpenDialog) {
+      return;
+    }
+    const mod = event.metaKey || event.ctrlKey;
+    if (!mod) {
+      return;
+    }
+    const key = event.key.toLowerCase();
+    if (key === "o") {
+      event.preventDefault();
+      void add(chooseTorrents);
+    } else if (key === ",") {
+      event.preventDefault();
+      void run(openPreferences);
+    } else if (key === "f" && torrents.length > 0) {
+      event.preventDefault();
+      searchInputRef.current?.focus();
+    }
+  });
+
+  const handlePaste = useEffectEvent((event: ClipboardEvent) => {
+    if (
+      splash === "playing" ||
+      splash === "fading" ||
+      hasOpenDialog ||
+      isEditableElement(event.target)
+    ) {
+      return;
+    }
+    const text = event.clipboardData?.getData("text") ?? "";
+    if (looksLikeTorrentLink(text)) {
+      event.preventDefault();
+      setOpenedLink(text.trim());
+    }
+  });
+
+  useEffect(() => {
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("paste", handlePaste);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("paste", handlePaste);
+    };
   }, []);
 
   async function chooseTorrents() {
@@ -135,15 +312,7 @@ function App() {
     if (paths === null) {
       return;
     }
-    const results = await Promise.allSettled(paths.map(addTorrent));
-    const failures = results.flatMap((result, index) =>
-      result.status === "rejected"
-        ? [`${fileName(paths[index])}: ${result.reason}`]
-        : [],
-    );
-    if (failures.length > 0) {
-      setError(failures.join("\n"));
-    }
+    await addFiles(paths);
   }
 
   /** Tells whether the action worked. Keeps the error that is shown, unless it fails too. */
@@ -209,13 +378,24 @@ function App() {
 
   function move(torrent: Torrent, index: number) {
     const others = torrents.filter((other) => other !== torrent);
+    reordering.current = true;
     // Shown at once, because Rust takes a moment to pause and resume torrents.
     setTorrents([...others.slice(0, index), torrent, ...others.slice(index)]);
-    run(() => moveTorrent(torrent.infoHash, index));
+    run(async () => {
+      try {
+        await moveTorrent(torrent.infoHash, index);
+      } finally {
+        reordering.current = false;
+      }
+    });
   }
 
   async function openSettings(torrent: Torrent) {
     setEditing({ torrent, options: await torrentOptions(torrent.infoHash) });
+  }
+
+  async function openDetails(torrent: Torrent) {
+    setInspecting(await torrentDetails(torrent.infoHash));
   }
 
   async function openPreferences() {
@@ -238,6 +418,15 @@ function App() {
       />
     );
   }
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const isFiltered = filter !== "all" || normalizedQuery !== "";
+  const visibleTorrents = torrents.filter(
+    (torrent) =>
+      matchesFilter(torrent, filter) &&
+      (normalizedQuery === "" ||
+        torrent.name.toLowerCase().includes(normalizedQuery)),
+  );
 
   return (
     <div className="flex h-screen flex-col">
@@ -292,26 +481,72 @@ function App() {
           <div className="mt-16 text-center opacity-70">
             <FileArrowDownIcon className="mx-auto" size={48} />
             <p className="mt-4">
-              No torrents yet. Add a .torrent file or paste a link to start
-              downloading.
+              No torrents yet. Add a .torrent file, drop one here, or paste a
+              link to start downloading.
             </p>
           </div>
         ) : (
-          <TorrentList
-            torrents={torrents}
-            onReveal={({ infoHash }) => run(() => revealTorrent(infoHash))}
-            onAsk={(torrent) => {
-              setError(null);
-              setAsking(torrent);
-            }}
-            onPause={({ infoHash }) => run(() => pauseTorrent(infoHash))}
-            onResume={({ infoHash }) => run(() => resumeTorrent(infoHash))}
-            onRemove={setRemoving}
-            onSettings={(torrent) => run(() => openSettings(torrent))}
-            onMove={move}
-          />
+          <>
+            <FilterBar
+              torrents={torrents}
+              query={query}
+              filter={filter}
+              searchInputRef={searchInputRef}
+              onQueryChange={setQuery}
+              onFilterChange={setFilter}
+            />
+            {visibleTorrents.length === 0 ? (
+              <div className="mt-12 text-center opacity-70">
+                <p>No torrents match your current filter.</p>
+                <Button
+                  className="mt-3 px-3 py-1 text-sm"
+                  onClick={() => {
+                    setFilter("all");
+                    setQuery("");
+                  }}
+                >
+                  Clear filter
+                </Button>
+              </div>
+            ) : (
+              <TorrentList
+                torrents={visibleTorrents}
+                sortable={!isFiltered}
+                onReveal={({ infoHash }) => run(() => revealTorrent(infoHash))}
+                onAsk={(torrent) => {
+                  setError(null);
+                  setAsking(torrent);
+                }}
+                onPause={({ infoHash }) => run(() => pauseTorrent(infoHash))}
+                onResume={({ infoHash }) => run(() => resumeTorrent(infoHash))}
+                onRemove={setRemoving}
+                onDetails={(torrent) => run(() => openDetails(torrent))}
+                onSettings={(torrent) => run(() => openSettings(torrent))}
+                onMove={move}
+              />
+            )}
+          </>
         )}
       </main>
+      {torrents.length > 0 && (
+        <StatusBar
+          torrents={torrents}
+          onPauseAll={() => run(pauseAll)}
+          onResumeAll={() => run(resumeAll)}
+        />
+      )}
+      {droppingFiles && (
+        <div
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-page/85 backdrop-blur-xs"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-accent bg-control px-12 py-10 shadow-xl">
+            <FileArrowDownIcon size={48} className="text-accent" />
+            <p className="text-lg font-semibold">Drop .torrent files to add</p>
+          </div>
+        </div>
+      )}
       {splash === "background" && (
         <div
           className="pointer-events-none fixed inset-0 animate-fade-out bg-linear-to-b/srgb from-dusk to-dawn"
@@ -371,6 +606,28 @@ function App() {
               setAsking(null);
               attempt(() => reuseFiles(asking.infoHash));
             }}
+          />
+        </Dialog>
+      )}
+      {inspecting !== null && (
+        <Dialog
+          title="Torrent details"
+          subtitle={inspecting.name}
+          onClose={() => setInspecting(null)}
+          wide
+        >
+          <TorrentDetailsModal
+            details={inspecting}
+            onReveal={() => {
+              const { infoHash } = inspecting;
+              run(() => revealTorrent(infoHash));
+            }}
+            onRecheck={() => {
+              const { infoHash } = inspecting;
+              setInspecting(null);
+              run(() => recheckTorrent(infoHash));
+            }}
+            onClose={() => setInspecting(null)}
           />
         </Dialog>
       )}

@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
 import lottie from "lottie-web/build/player/lottie_light";
+import { useEffect, useRef } from "react";
 import animationData from "../assets/dandelion-loading.json";
 
 interface Props {

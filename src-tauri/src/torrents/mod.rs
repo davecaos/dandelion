@@ -1,6 +1,6 @@
 //! What the app does with its torrents. `AppState` is here, and each thing it does has a file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::fs;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::Context;
 use librqbit::dht::Id20;
+use librqbit::limits::LimitsConfig;
 use librqbit::{
     DhtSessionConfig, ListOnlyResponse, ListenerOptions, ManagedTorrent, Session, SessionOptions,
 };
@@ -22,7 +23,7 @@ use crate::adapters::db::Db;
 use crate::adapters::discard;
 use crate::adapters::relocation::{Copy, Relocation, Rename};
 use crate::adapters::resume;
-use crate::domain::automation::Batch;
+use crate::domain::automation::{Batch, SeedingTracker, Slot};
 use crate::domain::file_kind::FileKind;
 use crate::domain::queue::Queue;
 use crate::domain::settings::TorrentSettings;
@@ -42,10 +43,13 @@ mod searching;
 pub(crate) mod test_support;
 
 const LISTEN_PORTS: Range<u16> = 4240..4260;
+const MAX_QUEUED_FAILURES: usize = 20;
+const MAX_QUEUED_LINKS: usize = 50;
 
 #[derive(Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
-enum TorrentState {
+pub enum TorrentState {
     Checking,
     Downloading,
     Seeding,
@@ -64,6 +68,8 @@ enum TorrentState {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "Torrent"))]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentView {
     info_hash: String,
@@ -71,9 +77,16 @@ pub struct TorrentView {
     kind: FileKind,
     state: TorrentState,
     /// `None` until the files of a magnet link are known.
+    #[cfg_attr(test, ts(type = "number | null"))]
     total_bytes: Option<u64>,
+    #[cfg_attr(test, ts(type = "number"))]
     progress_bytes: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    uploaded_bytes: u64,
+    ratio: f64,
+    #[cfg_attr(test, ts(type = "number"))]
     download_speed: u64,
+    #[cfg_attr(test, ts(type = "number"))]
     upload_speed: u64,
     peers: u32,
     eta: Option<String>,
@@ -81,18 +94,64 @@ pub struct TorrentView {
 }
 
 #[derive(Serialize)]
-struct TorrentFile {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentFile {
     id: usize,
+    #[cfg_attr(test, ts(type = "string"))]
     path: PathBuf,
+    #[cfg_attr(test, ts(type = "number"))]
     bytes: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    downloaded_bytes: u64,
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct TorrentOptions {
     settings: TorrentSettings,
     /// The one that was chosen for the torrent.
+    #[cfg_attr(test, ts(type = "string"))]
     folder: PathBuf,
     files: Vec<TorrentFile>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PeerInfo {
+    pub addr: String,
+    pub state: String,
+    pub client: Option<String>,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub downloaded_bytes: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub uploaded_bytes: u64,
+    pub errors: u32,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentDetails {
+    pub info_hash: String,
+    pub name: String,
+    pub magnet_uri: String,
+    #[cfg_attr(test, ts(type = "string"))]
+    pub folder: PathBuf,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub total_bytes: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub progress_bytes: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub uploaded_bytes: u64,
+    pub ratio: f64,
+    pub piece_length: u32,
+    pub piece_count: usize,
+    pub trackers: Vec<String>,
+    pub peers: Vec<PeerInfo>,
+    pub files: Vec<TorrentFile>,
 }
 
 /// The folder that was chosen for a torrent is not there, which happens when its disk is not
@@ -193,8 +252,8 @@ pub struct AppState {
     discard: fn(&Path) -> anyhow::Result<()>,
     rename: Rename,
     copy: Copy,
-    /// A link that was clicked in another app, until the UI takes it.
-    opened_link: Mutex<Option<String>>,
+    /// Links clicked in another app, queued FIFO until the UI takes them.
+    opened_links: Mutex<VecDeque<String>>,
     /// Held while torrents are added, paused, resumed, moved, reloaded or removed, so that `tick`
     /// never sees one halfway.
     changing: async_runtime::Mutex<()>,
@@ -205,7 +264,8 @@ pub struct AppState {
     closing: Arc<AtomicBool>,
     queue: Mutex<Queue>,
     batch: Mutex<Batch>,
-    failure: Mutex<Option<String>>,
+    seeding: Mutex<SeedingTracker>,
+    failures: Mutex<VecDeque<String>>,
 }
 
 fn first_free_port(mut ports: Range<u16>) -> Option<u16> {
@@ -215,21 +275,38 @@ fn first_free_port(mut ports: Range<u16>) -> Option<u16> {
 impl AppState {
     pub async fn new(db_path: &Path, download_dir: PathBuf) -> anyhow::Result<Self> {
         let db = Db::open(db_path)?;
-        let port = first_free_port(LISTEN_PORTS)
-            .with_context(|| format!("no free TCP port in {LISTEN_PORTS:?}"))?;
+        let app_settings = db.app_settings()?;
+        let port = match app_settings.listen_port {
+            Some(port) => port,
+            None => first_free_port(LISTEN_PORTS)
+                .with_context(|| format!("no free TCP port in {LISTEN_PORTS:?}"))?,
+        };
+        let (download_bps, upload_bps) = app_settings.effective_limits(Slot::now());
         let session_folder = db_path.with_file_name("session");
+        tracing::info!(
+            port,
+            upnp = app_settings.enable_upnp,
+            dht = app_settings.enable_dht,
+            bind_interface = ?app_settings.bind_interface,
+            "starting BitTorrent session"
+        );
         let session = Session::new_with_opts(
             download_dir.clone(),
             SessionOptions {
-                dht: Some(DhtSessionConfig {
+                dht: app_settings.enable_dht.then(|| DhtSessionConfig {
                     persistence: None,
                     ..Default::default()
                 }),
+                bind_device_name: app_settings.bind_interface.clone(),
                 listen: Some(ListenerOptions {
                     listen_addr: (Ipv4Addr::UNSPECIFIED, port).into(),
-                    enable_upnp_port_forwarding: true,
+                    enable_upnp_port_forwarding: app_settings.enable_upnp,
                     ..Default::default()
                 }),
+                ratelimits: LimitsConfig {
+                    download_bps,
+                    upload_bps,
+                },
                 ..resume::session_options(&session_folder)?
             },
         )
@@ -246,13 +323,14 @@ impl AppState {
             discard: discard::move_to_trash,
             rename: |from, to| fs::rename(from, to),
             copy: Relocation::copy,
-            opened_link: Mutex::default(),
+            opened_links: Mutex::default(),
             changing: async_runtime::Mutex::default(),
             relocating: async_runtime::RwLock::default(),
             closing: Arc::default(),
             queue: Mutex::default(),
             batch: Mutex::default(),
-            failure: Mutex::default(),
+            seeding: Mutex::default(),
+            failures: Mutex::default(),
         };
         // Each search asks many peers at a time, and macOS only lets an app open 256 files and sockets.
         if let Err(error) = librqbit::try_increase_nofile_limit() {
@@ -278,9 +356,19 @@ impl AppState {
         Ok(())
     }
 
-    /// Shows an error of something the user did not start.
+    /// Shows an error of something the user did not start. Multiple distinct failures are queued
+    /// instead of overwriting earlier ones.
     pub fn report(&self, error: anyhow::Error) {
-        *self.failure() = Some(to_message(error));
+        let message = to_message(error);
+        tracing::warn!(%message, "background error");
+        let mut queue = self.failures();
+        if queue.back().is_some_and(|last| last == &message) {
+            return;
+        }
+        if queue.len() >= MAX_QUEUED_FAILURES {
+            queue.pop_front();
+        }
+        queue.push_back(message);
     }
 
     fn unloaded(&self) -> MutexGuard<'_, HashMap<String, Unloaded>> {
@@ -291,8 +379,8 @@ impl AppState {
         self.searches.lock().expect("searches mutex poisoned")
     }
 
-    fn opened_link(&self) -> MutexGuard<'_, Option<String>> {
-        self.opened_link.lock().expect("link mutex poisoned")
+    fn opened_links(&self) -> MutexGuard<'_, VecDeque<String>> {
+        self.opened_links.lock().expect("link mutex poisoned")
     }
 
     fn queue(&self) -> MutexGuard<'_, Queue> {
@@ -303,8 +391,12 @@ impl AppState {
         self.batch.lock().expect("batch mutex poisoned")
     }
 
-    fn failure(&self) -> MutexGuard<'_, Option<String>> {
-        self.failure.lock().expect("failure mutex poisoned")
+    fn seeding(&self) -> MutexGuard<'_, SeedingTracker> {
+        self.seeding.lock().expect("seeding mutex poisoned")
+    }
+
+    fn failures(&self) -> MutexGuard<'_, VecDeque<String>> {
+        self.failures.lock().expect("failure mutex poisoned")
     }
 
     fn copying(&self, info_hash: &str) -> Option<Arc<Copying>> {
@@ -313,6 +405,7 @@ impl AppState {
 
     /// Saves the progress of every torrent before the app ends. Nothing can change them afterwards.
     pub async fn close(&self) {
+        tracing::info!("closing session and saving torrent progress");
         self.closing.store(true, Ordering::Relaxed);
         // The app does not wait long, and undoing a copy can take more than that.
         let changing = self.changing.lock().await;
@@ -397,13 +490,18 @@ mod tests {
     }
 
     #[test]
-    fn reports_a_background_failure_once() {
+    fn queues_multiple_background_failures_and_reports_them_once() {
         tauri::async_runtime::block_on(async {
             let state = offline_state(&std::env::temp_dir()).await;
             state.report(anyhow::anyhow!("no permission").context("shutting down"));
+            state.report(anyhow::anyhow!("no permission").context("shutting down"));
+            state.report(anyhow::anyhow!("disk full").context("saving progress"));
 
             let failure = || state.automation_status(Instant::now()).unwrap().failure;
-            assert_eq!(failure().as_deref(), Some("shutting down: no permission"));
+            assert_eq!(
+                failure().as_deref(),
+                Some("shutting down: no permission\nsaving progress: disk full")
+            );
             assert_eq!(failure(), None);
         });
     }

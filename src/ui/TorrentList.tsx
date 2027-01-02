@@ -1,3 +1,4 @@
+import type { Icon } from "@phosphor-icons/react";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -11,12 +12,12 @@ import {
   FileTextIcon,
   FileVideoIcon,
   FolderIcon,
+  InfoIcon,
   PauseIcon,
   PlayIcon,
   TrashIcon,
   UsersIcon,
 } from "@phosphor-icons/react";
-import type { Icon } from "@phosphor-icons/react";
 import type { FileKind, Torrent, TorrentState } from "../api";
 import IconButton from "../components/IconButton";
 import Row from "../components/Row";
@@ -46,7 +47,7 @@ const STATE_COLORS: Record<TorrentState, string> = {
   queued: "text-paused",
   paused: "text-paused",
   moving: "text-checking",
-  error: "text-accent",
+  error: "text-danger",
 };
 
 const KIND_ICONS: Record<FileKind, Icon> = {
@@ -71,20 +72,25 @@ function isWaiting(state: TorrentState) {
 /** What a click on the row does, if anything, and how its tooltip says it. */
 function rowAction(
   torrent: Torrent,
+  sortable: boolean,
   onReveal: Props["onReveal"],
   onAsk: Props["onAsk"],
 ) {
+  const dragHint = sortable ? ", or drag to change its priority" : "";
   if (torrent.totalBytes === null || torrent.state === "moving") {
-    return { tooltip: "Drag to change its priority", onClick: () => {} };
+    return {
+      tooltip: sortable ? "Drag to change its priority" : "",
+      onClick: () => {},
+    };
   }
   if (torrent.state === "asking") {
     return {
-      tooltip: "Choose what to do, or drag to change its priority",
+      tooltip: `Choose what to do${dragHint}`,
       onClick: () => onAsk(torrent),
     };
   }
   return {
-    tooltip: "Show in folder, or drag to change its priority",
+    tooltip: `Show in folder${dragHint}`,
     onClick: () => onReveal(torrent),
   };
 }
@@ -97,6 +103,9 @@ function TorrentProgress({ torrent }: { torrent: Torrent }) {
   const showsDownloaded = !["checking", "asking", "error"].includes(
     torrent.state,
   );
+  const showsRatio =
+    torrent.totalBytes !== null &&
+    (torrent.uploadedBytes > 0 || torrent.state === "seeding");
 
   return (
     <>
@@ -132,6 +141,11 @@ function TorrentProgress({ torrent }: { torrent: Torrent }) {
             </span>
           </>
         )}
+        {showsRatio && (
+          <span title={`Uploaded ${formatBytes(torrent.uploadedBytes)}`}>
+            Ratio {torrent.ratio.toFixed(2)}
+          </span>
+        )}
         {torrent.state === "downloading" && torrent.eta && (
           <span>
             <ClockIcon />
@@ -150,28 +164,35 @@ function TorrentProgress({ torrent }: { torrent: Torrent }) {
 
 interface Props {
   torrents: Torrent[];
+  sortable?: boolean;
   onReveal: (torrent: Torrent) => void;
   /** Asks what to do with the files that are already there. */
   onAsk: (torrent: Torrent) => void;
   onPause: (torrent: Torrent) => void;
   onResume: (torrent: Torrent) => void;
   onRemove: (torrent: Torrent) => void;
+  onDetails: (torrent: Torrent) => void;
   onSettings: (torrent: Torrent) => void;
   onMove: (torrent: Torrent, index: number) => void;
 }
 
 function TorrentList({
   torrents,
+  sortable = true,
   onReveal,
   onAsk,
   onPause,
   onResume,
   onRemove,
+  onDetails,
   onSettings,
   onMove,
 }: Props) {
   function row(torrent: Torrent) {
     const KindIcon = KIND_ICONS[torrent.kind];
+    const hasDetails =
+      torrent.totalBytes !== null &&
+      !["asking", "moving"].includes(torrent.state);
     return (
       <Row
         icon={
@@ -181,7 +202,7 @@ function TorrentList({
           />
         }
         title={torrent.name}
-        {...rowAction(torrent, onReveal, onAsk)}
+        {...rowAction(torrent, sortable, onReveal, onAsk)}
         actions={
           <>
             {(isActive(torrent.state) || isWaiting(torrent.state)) && (
@@ -199,20 +220,31 @@ function TorrentList({
                 <TrashIcon size={18} />
               </IconButton>
             )}
-            {torrent.totalBytes !== null &&
-              !["asking", "moving"].includes(torrent.state) && (
-                <IconButton
-                  label="Settings"
-                  onClick={() => onSettings(torrent)}
-                >
-                  <DotsThreeVerticalIcon size={18} weight="bold" />
-                </IconButton>
-              )}
+            {hasDetails && (
+              <IconButton label="Details" onClick={() => onDetails(torrent)}>
+                <InfoIcon size={18} />
+              </IconButton>
+            )}
+            {hasDetails && (
+              <IconButton label="Settings" onClick={() => onSettings(torrent)}>
+                <DotsThreeVerticalIcon size={18} weight="bold" />
+              </IconButton>
+            )}
           </>
         }
       >
         <TorrentProgress torrent={torrent} />
       </Row>
+    );
+  }
+
+  if (!sortable) {
+    return (
+      <ul className="space-y-3">
+        {torrents.map((torrent) => (
+          <li key={torrent.infoHash}>{row(torrent)}</li>
+        ))}
+      </ul>
     );
   }
 
@@ -223,10 +255,7 @@ function TorrentList({
         content: row(torrent),
       }))}
       onMove={(id, index) =>
-        onMove(
-          torrents.find(({ infoHash }) => infoHash === id)!,
-          index,
-        )
+        onMove(torrents.find(({ infoHash }) => infoHash === id)!, index)
       }
     />
   );

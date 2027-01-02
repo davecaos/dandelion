@@ -1,18 +1,26 @@
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
 use librqbit::{ManagedTorrent, TorrentStats, TorrentStatsState};
 
-use super::AppState;
+use super::{AppState, Start};
 use crate::domain::automation::{AppSettings, AutomationStatus, Progress, Slot, Step};
 use crate::domain::queue::Activity;
+
+const BYTES_PER_MEBIBYTE: f64 = 1024.0 * 1024.0;
 
 /// What `arrange` found out about the torrents.
 struct Arranged {
     progresses: Vec<(String, Progress)>,
+    names: HashMap<String, String>,
     /// Whether there is something to download now.
     downloading: bool,
+    aggregate_progress: Option<f64>,
+    total_download_speed: u64,
+    total_upload_speed: u64,
+    active_count: usize,
 }
 
 #[derive(Debug, PartialEq)]
@@ -20,6 +28,13 @@ pub struct Tick {
     pub step: Step,
     /// Whether going to sleep now would stop a download, or an action that is about to happen.
     pub keep_awake: bool,
+    /// Display names of torrents that finished downloading in this tick.
+    pub newly_completed: Vec<String>,
+    /// Aggregate 0..=1 progress across active downloading torrents (`None` when none active).
+    pub aggregate_progress: Option<f64>,
+    pub total_download_speed: u64,
+    pub total_upload_speed: u64,
+    pub active_count: usize,
 }
 
 /// `None` when the queue has nothing to decide about the torrent.
@@ -73,6 +88,45 @@ impl AppState {
         Ok(())
     }
 
+    pub async fn pause_all(&self, slot: Slot) -> anyhow::Result<()> {
+        let _changing = self.changing.lock().await;
+        for stored in self.db.list()? {
+            if stored.link.is_none() && !stored.paused && self.handle(&stored.info_hash)?.is_some()
+            {
+                self.db.set_paused(&stored.info_hash, true)?;
+            }
+        }
+        self.arrange(&self.db.app_settings()?, slot, Instant::now())
+            .await?;
+        Ok(())
+    }
+
+    pub async fn resume_all(&self, slot: Slot) -> anyhow::Result<()> {
+        let _changing = self.changing.lock().await;
+        for stored in self.db.list()? {
+            if stored.link.is_none() && stored.paused && self.handle(&stored.info_hash)?.is_some() {
+                self.db.set_paused(&stored.info_hash, false)?;
+            }
+        }
+        self.arrange(&self.db.app_settings()?, slot, Instant::now())
+            .await?;
+        Ok(())
+    }
+
+    /// Clears saved resume stamps and reloads the torrent so librqbit verifies every piece on disk.
+    pub async fn recheck(&self, info_hash: &str) -> anyhow::Result<()> {
+        let _changing = self.changing.lock().await;
+        let handle = self.loaded_handle(info_hash)?;
+        let paused = self.db.torrent(info_hash)?.paused;
+        self.unload(&handle).await?;
+        self.db.set_resume(info_hash, None)?;
+        let start = Start {
+            paused,
+            ..Default::default()
+        };
+        self.load(info_hash, start).await
+    }
+
     /// Changes the priority of a torrent, which is its place in the list.
     pub async fn move_to(&self, info_hash: &str, index: usize, slot: Slot) -> anyhow::Result<()> {
         let _changing = self.changing.lock().await;
@@ -82,20 +136,34 @@ impl AppState {
         Ok(())
     }
 
-    /// Applies the schedule and the queue to every torrent, and tells what to do about the end of
-    /// the downloads. It has to be called every second.
+    /// Applies the schedule, speed limits, seeding rules and queue to every torrent, and tells what
+    /// to do about the end of the downloads. It has to be called every second.
     pub async fn tick(&self, slot: Slot, now: Instant) -> anyhow::Result<Tick> {
         let _changing = self.changing.lock().await;
         if let Err(error) = self.discard_leftovers() {
             self.report(error);
         }
         let settings = self.db.app_settings()?;
+        let (down, up) = settings.effective_limits(slot);
+        self.session.ratelimits.set_download_bps(down);
+        self.session.ratelimits.set_upload_bps(up);
+
         let arranged = self.arrange(&settings, slot, now).await?;
         let mut batch = self.batch();
-        let step = batch.update(arranged.progresses, settings.after_downloads, now);
+        let update = batch.update(arranged.progresses, settings.after_downloads, now);
+        let newly_completed = update
+            .newly_completed
+            .into_iter()
+            .filter_map(|hash| arranged.names.get(&hash).cloned())
+            .collect();
         Ok(Tick {
-            step,
+            step: update.step,
             keep_awake: arranged.downloading || batch.seconds_left(now).is_some(),
+            newly_completed,
+            aggregate_progress: arranged.aggregate_progress,
+            total_download_speed: arranged.total_download_speed,
+            total_upload_speed: arranged.total_upload_speed,
+            active_count: arranged.active_count,
         })
     }
 
@@ -109,8 +177,17 @@ impl AppState {
     ) -> anyhow::Result<Arranged> {
         let mut torrents = Vec::new();
         let mut progresses = Vec::new();
+        let mut names = HashMap::new();
+        let mut seeding = Vec::new();
         let mut downloading = false;
-        for stored in self.db.list()? {
+        let mut dl_done_bytes: u64 = 0;
+        let mut dl_total_bytes: u64 = 0;
+        let mut total_download_speed: u64 = 0;
+        let mut total_upload_speed: u64 = 0;
+        let mut active_count: usize = 0;
+
+        for (stored, has_resume) in self.db.list_with_resume()? {
+            names.insert(stored.info_hash.clone(), stored.name.clone());
             if let Some(link) = &stored.link {
                 self.follow_search(&stored, link).await;
                 continue;
@@ -128,12 +205,29 @@ impl AppState {
                 let stats = handle.stats();
                 // The first time also while it downloads, so that `save` can tell later if another
                 // app changed a file that was already complete.
-                let unsaved = matches!(stats.state, TorrentStatsState::Live)
-                    && self.db.resume(&stored.info_hash)?.is_none();
+                let unsaved = matches!(stats.state, TorrentStatsState::Live) && !has_resume;
                 if unsaved || is_settled(&stats) {
                     if let Err(error) = self.save(&handle, false).await {
                         let saving = format!("saving the progress of {}", stored.name);
                         self.report(error.context(saving));
+                    }
+                }
+                if matches!(stats.state, TorrentStatsState::Live) {
+                    active_count += 1;
+                    if let Some(live) = &stats.live {
+                        total_download_speed +=
+                            (live.download_speed.mbps * BYTES_PER_MEBIBYTE) as u64;
+                        total_upload_speed += (live.upload_speed.mbps * BYTES_PER_MEBIBYTE) as u64;
+                    }
+                    if stats.finished {
+                        seeding.push((
+                            stored.info_hash.clone(),
+                            stats.uploaded_bytes,
+                            stats.total_bytes,
+                        ));
+                    } else {
+                        dl_done_bytes += stats.progress_bytes;
+                        dl_total_bytes += stats.total_bytes;
                     }
                 }
                 let allowed = !self.closing.load(Ordering::Relaxed)
@@ -142,6 +236,20 @@ impl AppState {
                 torrents.push((stored, handle, stats, allowed));
             }
         }
+
+        let seed_limit_reached = self.seeding().check(
+            &seeding,
+            settings.max_seed_ratio,
+            settings.max_seed_minutes,
+            now,
+        );
+        for info_hash in &seed_limit_reached {
+            tracing::info!(%info_hash, "seeding limit reached, pausing torrent");
+            if let Err(error) = self.db.set_paused(info_hash, true) {
+                self.report(error.context("pausing torrent after seeding limit"));
+            }
+        }
+
         let downloads = torrents
             .iter()
             .filter(|(_, _, stats, allowed)| *allowed && !stats.finished)
@@ -149,7 +257,11 @@ impl AppState {
             .collect();
         let chosen = self.queue().choose(downloads, settings.max_downloads, now);
 
-        for (stored, handle, stats, allowed) in torrents {
+        for (mut stored, handle, stats, mut allowed) in torrents {
+            if seed_limit_reached.contains(&stored.info_hash) {
+                stored.paused = true;
+                allowed = false;
+            }
             let runs = allowed && (stats.finished || chosen.contains(&stored.info_hash));
             if let Err(error) = self.reconcile(&handle, &stats, runs).await {
                 self.report(error.context(format!("pausing or resuming {}", stored.name)));
@@ -158,9 +270,18 @@ impl AppState {
             downloading |= allowed && matches!(progress, Progress::Checking | Progress::Unfinished);
             progresses.push((stored.info_hash, progress));
         }
+
+        let aggregate_progress = (dl_total_bytes > 0)
+            .then(|| (dl_done_bytes as f64 / dl_total_bytes as f64).clamp(0.0, 1.0));
+
         Ok(Arranged {
             progresses,
+            names,
             downloading,
+            aggregate_progress,
+            total_download_speed,
+            total_upload_speed,
+            active_count,
         })
     }
 
@@ -180,10 +301,16 @@ impl AppState {
     }
 
     pub fn automation_status(&self, now: Instant) -> anyhow::Result<AutomationStatus> {
+        let mut queue = self.failures();
+        let failure = if queue.is_empty() {
+            None
+        } else {
+            Some(queue.drain(..).collect::<Vec<_>>().join("\n"))
+        };
         Ok(AutomationStatus {
             after_downloads: self.db.app_settings()?.after_downloads,
             seconds_left: self.batch().seconds_left(now),
-            failure: self.failure().take(),
+            failure,
         })
     }
 
@@ -260,6 +387,50 @@ mod tests {
                 .unwrap();
             assert_eq!(show.view().state, TorrentState::Seeding);
             assert!(!stored_as_paused());
+        });
+    }
+
+    #[test]
+    fn pauses_and_resumes_all_torrents_at_once() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("pause-all").await;
+            show.add_unfinished("movie.mkv", 3).await;
+
+            show.state.pause_all(Slot::now()).await.unwrap();
+            let states: Vec<_> = show
+                .state
+                .list(Slot::now())
+                .unwrap()
+                .into_iter()
+                .map(|v| v.state)
+                .collect();
+            assert_eq!(states, [TorrentState::Paused, TorrentState::Paused]);
+
+            show.state.resume_all(Slot::now()).await.unwrap();
+            let states: Vec<_> = show
+                .state
+                .list(Slot::now())
+                .unwrap()
+                .into_iter()
+                .map(|v| v.state)
+                .collect();
+            assert_eq!(states, [TorrentState::Seeding, TorrentState::Downloading]);
+        });
+    }
+
+    #[test]
+    fn rechecks_a_torrent_and_detects_modified_files() {
+        tauri::async_runtime::block_on(async {
+            let show = Show::new("recheck").await;
+            tick(&show.state).await;
+            assert!(show.state.db.resume(&show.info_hash).unwrap().is_some());
+
+            let episode = show.dir.join("show/2.mkv");
+            crate::torrents::test_support::change_unnoticed(&episode);
+
+            show.state.recheck(&show.info_hash).await.unwrap();
+            show.handle().wait_until_initialized().await.unwrap();
+            assert_eq!(show.view().state, TorrentState::Downloading);
         });
     }
 
@@ -367,13 +538,9 @@ mod tests {
             std::fs::write(&missing, content).unwrap();
             restart(state, &show.info_hash).await;
             let tick_now = state.tick(Slot::now(), Instant::now()).await.unwrap();
-            assert_eq!(
-                tick_now,
-                Tick {
-                    step: Step::CountdownStarted,
-                    keep_awake: true,
-                }
-            );
+            assert_eq!(tick_now.step, Step::CountdownStarted);
+            assert!(tick_now.keep_awake);
+            assert_eq!(tick_now.newly_completed, ["show"]);
             assert_eq!(seconds_left(), Some(60));
 
             state.cancel_countdown();

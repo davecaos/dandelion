@@ -1,5 +1,5 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 /** How many pixels the pointer moves before a click becomes a drag. */
 const DRAG_THRESHOLD = 5;

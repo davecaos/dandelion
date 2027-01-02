@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use super::files::check_folder;
 use super::AppState;
-use crate::domain::automation::AppSettings;
+use crate::domain::automation::{AppSettings, Slot};
 
 impl AppState {
     pub fn app_settings(&self) -> anyhow::Result<AppSettings> {
@@ -10,12 +10,17 @@ impl AppState {
     }
 
     pub fn set_app_settings(&self, settings: &AppSettings) -> anyhow::Result<()> {
+        settings.validate()?;
         let folder = &settings.download_folder;
         // The saved one can be in a disk that is not connected now.
         if *folder != self.db.app_settings()?.download_folder {
             folder.as_deref().map_or(Ok(()), check_folder)?;
         }
-        self.db.set_app_settings(settings)
+        self.db.set_app_settings(settings)?;
+        let (down, up) = settings.effective_limits(Slot::now());
+        self.session.ratelimits.set_download_bps(down);
+        self.session.ratelimits.set_upload_bps(up);
+        Ok(())
     }
 
     pub fn set_download_folder(&self, folder: PathBuf) -> anyhow::Result<()> {

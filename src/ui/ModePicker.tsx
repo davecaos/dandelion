@@ -2,7 +2,8 @@ import type { SlotMode } from "../api";
 import { MODE_COLORS, MODE_LABELS } from "./slotModes";
 
 const MODES: { mode: SlotMode; hint: string }[] = [
-  { mode: "active", hint: "Download and seed" },
+  { mode: "active", hint: "Download and seed at full speed" },
+  { mode: "slow", hint: "Download and seed at reduced speed" },
   { mode: "seeding", hint: "Only seed" },
   { mode: "downloading", hint: "Only download" },
   { mode: "off", hint: "Neither download nor seed" },
@@ -15,12 +16,12 @@ interface Props {
 
 function ModePicker({ mode: chosen, onChange }: Props) {
   return (
-    <fieldset className="mb-3 grid grid-cols-4 gap-3">
+    <fieldset className="mb-3 grid grid-cols-5 gap-2">
       <legend className="sr-only">Mode to paint the hours with</legend>
       {MODES.map(({ mode, hint }) => (
         <label
           key={mode}
-          className={`relative rounded-sm py-0.5 text-center text-sm font-medium text-white ring-ink ring-offset-2 ring-offset-page has-checked:ring-2 ${MODE_COLORS[mode]}`}
+          className={`relative rounded-sm px-1 py-1 text-center text-xs font-medium text-white ring-ink ring-offset-2 ring-offset-page has-checked:ring-2 ${MODE_COLORS[mode]}`}
           title={hint}
         >
           <input

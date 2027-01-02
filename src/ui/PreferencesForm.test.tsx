@@ -11,6 +11,29 @@ function week(mode: SlotMode): SlotMode[][] {
   return Array.from({ length: 7 }, () => Array<SlotMode>(24).fill(mode));
 }
 
+function defaultSettings(overrides: Partial<AppSettings> = {}): AppSettings {
+  return {
+    afterDownloads: "nothing",
+    scheduleEnabled: true,
+    schedule: week("active"),
+    maxDownloads: 3,
+    downloadFolder: "/Users/ada/Downloads",
+    globalDownloadLimit: null,
+    globalUploadLimit: null,
+    altDownloadLimit: null,
+    altUploadLimit: null,
+    maxSeedRatio: null,
+    maxSeedMinutes: null,
+    minimizeToTray: false,
+    notifyOnComplete: true,
+    listenPort: null,
+    enableUpnp: true,
+    enableDht: true,
+    bindInterface: null,
+    ...overrides,
+  };
+}
+
 function renderForm(
   settings: Partial<AppSettings> = {},
   opensAtLogin: boolean | null = false,
@@ -19,14 +42,7 @@ function renderForm(
   const onCancel = vi.fn();
   render(
     <PreferencesForm
-      settings={{
-        afterDownloads: "nothing",
-        scheduleEnabled: true,
-        schedule: week("active"),
-        maxDownloads: 3,
-        downloadFolder: "/Users/ada/Downloads",
-        ...settings,
-      }}
+      settings={defaultSettings(settings)}
       opensAtLogin={opensAtLogin}
       onChooseFolder={(_, onChosen) => onChosen("/Users/ada/Movies")}
       onCancel={onCancel}
@@ -63,15 +79,41 @@ test("saves what to do when the downloads finish", async () => {
   await user.click(button("Save"));
 
   expect(onSave).toHaveBeenCalledExactlyOnceWith(
-    {
-      afterDownloads: "shutDown",
-      scheduleEnabled: true,
-      schedule: week("active"),
-      maxDownloads: 3,
-      downloadFolder: "/Users/ada/Downloads",
-    },
+    defaultSettings({ afterDownloads: "shutDown" }),
     false,
   );
+});
+
+test("saves global speed limits, seeding rules, tray, and network settings", async () => {
+  const { user, onSave } = renderForm();
+
+  await user.type(screen.getByLabelText(/Global download limit/), "128");
+  await user.type(screen.getByLabelText(/Global upload limit/), "64");
+  await user.type(screen.getByLabelText(/Stop seeding at ratio/), "1.5");
+  await user.type(screen.getByLabelText(/Stop seeding after/), "90");
+  await user.click(
+    screen.getByRole("switch", {
+      name: "Keep running in the tray when closed",
+    }),
+  );
+  await user.click(button("Network settings"));
+  await user.type(screen.getByLabelText("Listen port"), "51413");
+  await user.type(screen.getByLabelText("Network interface (VPN)"), "utun4");
+  await user.click(
+    screen.getByRole("switch", { name: "UPnP port forwarding" }),
+  );
+  await user.click(button("Save"));
+
+  expect(onSave.mock.lastCall![0]).toMatchObject({
+    globalDownloadLimit: 128 * 1024,
+    globalUploadLimit: 64 * 1024,
+    maxSeedRatio: 1.5,
+    maxSeedMinutes: 90,
+    minimizeToTray: true,
+    listenPort: 51413,
+    bindInterface: "utun4",
+    enableUpnp: false,
+  });
 });
 
 test.each([true, false])("changes opening at login from %s", async (before) => {
@@ -172,14 +214,14 @@ test("paints the whole week", async () => {
   expect(await savedSchedule()).toEqual(week("active"));
 });
 
-test("paints one hour with the chosen mode", async () => {
+test("paints one hour with the chosen mode including Slow", async () => {
   const { user, savedSchedule } = renderForm();
 
-  await user.click(screen.getByLabelText("Off"));
+  await user.click(screen.getByLabelText("Slow"));
   await user.click(button("Tuesday 13:00, Active"));
 
   const expected = week("active");
-  expected[1][13] = "off";
+  expected[1][13] = "slow";
   expect(await savedSchedule()).toEqual(expected);
 });
 

@@ -1,92 +1,29 @@
 import { invoke } from "@tauri-apps/api/core";
+import type {
+  AppSettings,
+  AutomationStatus,
+  InstallerInfo,
+  Torrent,
+  TorrentDetails,
+  TorrentOptions,
+  TorrentSettings,
+} from "./api.generated";
 
-export type TorrentState =
-  | "searching"
-  | "asking"
-  | "checking"
-  | "downloading"
-  | "seeding"
-  | "scheduled"
-  | "queued"
-  | "paused"
-  | "moving"
-  | "error";
-
-export type FileKind =
-  | "folder"
-  | "video"
-  | "audio"
-  | "image"
-  | "document"
-  | "archive"
-  | "diskImage"
-  | "other";
-
-export interface Torrent {
-  infoHash: string;
-  name: string;
-  kind: FileKind;
-  state: TorrentState;
-  /** `null` until the files of a magnet link are known. */
-  totalBytes: number | null;
-  progressBytes: number;
-  downloadSpeed: number;
-  uploadSpeed: number;
-  peers: number;
-  eta: string | null;
-  /** What went wrong or, while asking, which files are already there. */
-  error: string | null;
-}
-
-export interface TorrentSettings {
-  /** In bytes per second. `null` means no limit. */
-  downloadLimit: number | null;
-  /** In bytes per second. `null` means no limit. */
-  uploadLimit: number | null;
-  /** Ids of the files to download. `null` means every file. */
-  onlyFiles: number[] | null;
-}
-
-export interface TorrentFile {
-  id: number;
-  path: string;
-  bytes: number;
-}
-
-export interface TorrentOptions {
-  settings: TorrentSettings;
-  /** Where its files are, or the folder that it has there. */
-  folder: string;
-  files: TorrentFile[];
-}
-
-export type AfterDownloads = "nothing" | "quit" | "sleep" | "shutDown";
-
-export type SlotMode = "active" | "downloading" | "seeding" | "off";
-
-export interface AppSettings {
-  afterDownloads: AfterDownloads;
-  scheduleEnabled: boolean;
-  /** By day, starting on Monday, and then by hour, in local time. */
-  schedule: SlotMode[][];
-  /** How many torrents download at the same time. `null` means no limit. */
-  maxDownloads: number | null;
-  /** Where new torrents download to. `null` until the user answers. */
-  downloadFolder: string | null;
-}
-
-export interface AutomationStatus {
-  afterDownloads: AfterDownloads;
-  /** Until the action is done. `null` when there is no countdown. */
-  secondsLeft: number | null;
-  /** Something that went wrong in the background. Each failure is reported once. */
-  failure: string | null;
-}
-
-export interface InstallerInfo {
-  /** Whether there is already a Dandelion in Applications. */
-  replaces: boolean;
-}
+export type {
+  AfterDownloads,
+  AppSettings,
+  AutomationStatus,
+  FileKind,
+  InstallerInfo,
+  PeerInfo,
+  SlotMode,
+  Torrent,
+  TorrentDetails,
+  TorrentFile,
+  TorrentOptions,
+  TorrentSettings,
+  TorrentState,
+} from "./api.generated";
 
 /** `null` when the app can run from where it is. */
 export function installer(): Promise<InstallerInfo | null> {
@@ -134,6 +71,19 @@ export function resumeTorrent(infoHash: string): Promise<void> {
   return invoke("resume_torrent", { infoHash });
 }
 
+export function pauseAll(): Promise<void> {
+  return invoke("pause_all");
+}
+
+export function resumeAll(): Promise<void> {
+  return invoke("resume_all");
+}
+
+/** Verifies every piece of the torrent on disk again. */
+export function recheckTorrent(infoHash: string): Promise<void> {
+  return invoke("recheck_torrent", { infoHash });
+}
+
 /** `index` is the new place in the list, where the first ones download before the others. */
 export function moveTorrent(infoHash: string, index: number): Promise<void> {
   return invoke("move_torrent", { infoHash, index });
@@ -167,6 +117,10 @@ export function revealTorrent(infoHash: string): Promise<void> {
 
 export function torrentOptions(infoHash: string): Promise<TorrentOptions> {
   return invoke("torrent_options", { infoHash });
+}
+
+export function torrentDetails(infoHash: string): Promise<TorrentDetails> {
+  return invoke("torrent_details", { infoHash });
 }
 
 export function updateTorrentSettings(
